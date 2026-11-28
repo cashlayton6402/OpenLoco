@@ -163,9 +163,19 @@ uses device landscape-right for interface landscape-left and vice versa, as
 required by UIKit's opposite landscape constants. Native version 2 layout
 evidence requires the observed device **and** interface orientations, settled
 geometry and fresh rendering. Old scene-request results cannot satisfy it.
-Before acknowledging the initial screenshot, the host requires the UI runner's
-log marker for the same launch UUID (bounded at 180 seconds); a fast screenshot
-cannot advance the app before the UI runner has read the setup session.
+Baseline capture has a separate handoff before any rotation deadline starts.
+After capturing and strictly validating the portrait screenshot, the host requires
+the UI runner's readiness log for the current UUID, then sends a
+`baseline-captured` acknowledgement. The app exposes that same-session phase via
+the setup button; it continues rendering without starting native geometry checks.
+XCUITest waits for this phase independently (900 seconds) and logs
+`OpenLoco baseline accepted: <UUID>`. Only after the host observes that matching
+acceptance does it send `setup`, which advances native checks to landscape-left.
+The runner's 240-second stage wait starts after its acceptance log. Both log waits
+are bounded at 180 seconds; stale or missing acceptance cannot release rotation.
+This prevents both a fast host advancing before the runner reads the session and
+a slow baseline screenshot consuming the rotation wait. `layout/summary.json`
+records `baselineAccepted` separately from the six stage results.
 
 Resize probes set the actual UIKit app window's
 frame and observe SDL/Metal output; they do not mock geometry or resize only a
@@ -178,10 +188,16 @@ JSON, and advances only on an acknowledgement tagged with the current launch's
 UUID. Errors, no-op requests, stale sessions, clipped buttons and missing captures
 fail. Geometry has a 60-second settle deadline to include UI automation; capture
 acknowledgement is bounded at 180 seconds. The driver bounds file waits at 90
-seconds and screenshot commands at 120 seconds (the last real baseline capture
-took approximately 88 seconds on a cold runner). XCUITest bounds stage-marker
+seconds and per-stage screenshot commands at 120 seconds. The initial screenshot
+now uses `check-ios-layout.py capture-baseline` with an explicit 300-second
+command limit: the most recent real capture took approximately 234 seconds.
+Timeout exits 124; other screenshot command failures retain their exit codes.
+Cleanup does not retry a baseline capture that was already attempted. The 900-second
+baseline handoff allows startup/result polling, capture and readiness overhead;
+it does not consume a later rotation stage deadline. XCUITest bounds stage-marker
 waits at 240 seconds and its final restore wait at 600 seconds, with an overall
-test execution limit of 1800 seconds. No wait is evidence of successful rotation.
+test execution limit of 2700 seconds. The existing 90-minute job limit is unchanged.
+No wait is evidence of successful rotation.
 Resized-window checks compare drawable size with the **window** and raw PNG size
 with the **screen**; the initial, rotation and restore checks retain full-display
 requirements. Partial-window screenshots intentionally contain area outside the

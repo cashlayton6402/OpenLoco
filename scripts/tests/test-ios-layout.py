@@ -2,11 +2,15 @@
 """Portable protocol/validator checks with synthetic metadata and PNG headers."""
 
 import json
+import contextlib
+import io
 from pathlib import Path
 import runpy
 import struct
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = runpy.run_path(str(ROOT / "scripts/check-ios-layout.py"))
@@ -70,7 +74,7 @@ class LayoutTests(unittest.TestCase):
         folder, evidence = self.root / "container", self.root / "evidence"
         folder.mkdir()
         evidence.mkdir()
-        (evidence / "ui-rotation.log").write_text("OpenLoco rotation ready: " + self.baseline["layoutSession"] + "\n")
+        (evidence / "ui-rotation.log").write_text("OpenLoco rotation ready: " + self.baseline["layoutSession"] + "\nOpenLoco baseline accepted: " + self.baseline["layoutSession"] + "\n")
         for result in self.results:
             (folder / f"ios-layout-{result['layoutStep']}.json").write_text(json.dumps(result))
         completion = dict(layoutVersion=2, passed=True, session=self.baseline["layoutSession"], stepsCompleted=6)
@@ -110,7 +114,7 @@ class LayoutTests(unittest.TestCase):
         folder, evidence = self.root / "container", self.root / "evidence"
         folder.mkdir()
         evidence.mkdir()
-        (evidence / "ui-rotation.log").write_text("OpenLoco rotation ready: " + self.baseline["layoutSession"] + "\n")
+        (evidence / "ui-rotation.log").write_text("OpenLoco rotation ready: " + self.baseline["layoutSession"] + "\nOpenLoco baseline accepted: " + self.baseline["layoutSession"] + "\n")
         (folder / "ios-layout-landscape-left.json").write_text(json.dumps(self.results[0]))
         def failed_capture(device, path):
             raise RuntimeError("synthetic screenshot failure")
@@ -120,6 +124,45 @@ class LayoutTests(unittest.TestCase):
         summary = json.loads((evidence / "layout/summary.json").read_text())
         self.assertFalse(summary["passed"])
         self.assertIn("screenshot failure", summary["error"])
+
+    def test_runner_must_accept_this_baseline_before_native_rotation_starts(self):
+        folder, evidence = self.root / "container", self.root / "evidence"
+        folder.mkdir()
+        evidence.mkdir()
+        log = evidence / "ui-rotation.log"
+        session = self.baseline["layoutSession"]
+        original_wait = DRIVER["wait_driver_ready"]
+        for marker in ("", "OpenLoco baseline accepted: stale-session\n"):
+            log.write_text("OpenLoco rotation ready: " + session + "\n" + marker)
+            def bounded_ready(path, current, **kwargs):
+                ticks = iter((0, 0.5, 181))
+                return original_wait(path, current, clock=lambda: next(ticks), pause=lambda _: None, **kwargs)
+            with mock.patch.dict(DRIVER["run_suite"].__globals__, wait_driver_ready=bounded_ready):
+                with self.assertRaises(TimeoutError):
+                    DRIVER["run_suite"]("synthetic-only", folder, evidence, self.baseline)
+            self.assertEqual(json.loads((folder / "ios-layout-ack.json").read_text())["step"], "baseline-captured")
+            self.assertFalse(json.loads((evidence / "layout/summary.json").read_text())["passed"])
+
+    def test_baseline_capture_has_a_larger_but_bounded_timeout(self):
+        with mock.patch.object(DRIVER["shutil"], "which", return_value="synthetic-xcrun"), \
+             mock.patch.object(DRIVER["subprocess"], "run") as run:
+            DRIVER["capture"]("synthetic-device", self.png, timeout=300)
+            self.assertEqual(run.call_args.kwargs["timeout"], 300)
+            self.assertEqual(run.call_args.args[0], ["synthetic-xcrun", "simctl", "io", "synthetic-device", "screenshot", str(self.png)])
+            run.side_effect = DRIVER["subprocess"].TimeoutExpired("synthetic-xcrun", 300)
+            with self.assertRaises(DRIVER["subprocess"].TimeoutExpired):
+                DRIVER["capture"]("synthetic-device", self.png, timeout=300)
+
+    def test_baseline_capture_timeout_cli_returns_124(self):
+        diagnostic = io.StringIO()
+        with mock.patch.object(DRIVER["shutil"], "which", return_value="synthetic-xcrun"), \
+             mock.patch.object(DRIVER["subprocess"], "run", side_effect=DRIVER["subprocess"].TimeoutExpired("synthetic-xcrun", 300)), \
+             mock.patch.object(sys, "argv", ["check-ios-layout.py", "capture-baseline", "synthetic-device", str(self.png)]), \
+             contextlib.redirect_stderr(diagnostic):
+            with self.assertRaises(SystemExit) as error:
+                runpy.run_path(str(ROOT / "scripts/check-ios-layout.py"), run_name="__main__")
+        self.assertEqual(error.exception.code, 124)
+        self.assertIn("timed out after 300 seconds", diagnostic.getvalue())
 
 
 if __name__ == "__main__":

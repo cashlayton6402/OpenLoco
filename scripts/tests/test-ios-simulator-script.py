@@ -33,15 +33,33 @@ elif args[0] == "xcodebuild" and "test-without-building" in args:
     if mode in ("failed-result", "console-failure"):
         result.update(passed=False,stage="wait-for-cancel-dismissal",failureReason="transition-timeout")
     (data / "ios-smoke-progress.json").write_text(json.dumps(result))
+    if mode != "missing-result":
+        (data / "ios-smoke-result.json").write_text(json.dumps(result))
+    else:
+        time.sleep(30)  # Parent's synthetic clock reaches its deadline immediately.
+        sys.exit(0)
+    # Model the actual two-way app/UI-runner handshake, not a preprinted success.
+    def wait_ack(step):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            path = data / "ios-layout-ack.json"
+            if path.is_file():
+                ack = json.loads(path.read_text())
+                if ack == dict(session=result["layoutSession"], step=step): return
+            time.sleep(0.01)
+        raise RuntimeError("Synthetic runner did not receive " + step)
+    wait_ack("baseline-captured")
+    assert (root / "baseline-captured").is_file(), "Host released baseline before capture"
+    print("OpenLoco baseline accepted: " + result["layoutSession"], flush=True)
+    wait_ack("setup")
+    # A 250-second synthetic capture must not consume the next 240-second wait.
+    elapsed = int((root / "baseline-captured").read_text())
+    (root / "rotation-wait.json").write_text(json.dumps(dict(start=elapsed, deadline=elapsed+240)))
     for snapshot in fixtures["snapshots"](result):
         if mode == "rotation-denied" and snapshot["layoutStep"] == "landscape-left":
             snapshot.update(passed=False, failureReason="geometry-settle-timeout", interfaceOrientation=1)
         (data / ("ios-layout-" + snapshot["layoutStep"] + ".json")).write_text(json.dumps(snapshot))
     (data / "ios-layout-complete.json").write_text(json.dumps(dict(layoutVersion=2,passed=True,session=result["layoutSession"],stepsCompleted=6)))
-    if mode != "missing-result":
-        (data / "ios-smoke-result.json").write_text(json.dumps(result))
-    else:
-        time.sleep(30)  # Parent's synthetic clock reaches its deadline immediately.
     if mode == "runner-failure": sys.exit(65)
 elif args[:2] == ["--sdk", "iphonesimulator"]:
     print("26.2")
@@ -61,6 +79,8 @@ elif args[:2] == ["simctl", "io"]:
     if pathlib.Path(args[-1]).parent.name == "layout":
         size = (2420,1668) if pathlib.Path(args[-1]).stem in ("landscape-left", "landscape-right") else (1668,2420)
     pathlib.Path(args[-1]).write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II",*size))
+    if pathlib.Path(args[-1]).name == "setup-screen.png":
+        (root / "baseline-captured").write_text("250" if mode == "slow-baseline" else "0")
 elif args[:2] == ["simctl", "spawn"]:
     if mode == "console-failure":
         sys.exit(25)
@@ -141,6 +161,14 @@ class SimulatorScriptTests(unittest.TestCase):
         self.assertNotEqual((evidence / "setup-screen.png").read_bytes(), b"stale screenshot")
         self.assertTrue(json.loads((evidence / "layout/summary.json").read_text())["passed"])
         self.assertEqual((evidence / "ui-rotation-exit-code.txt").read_text().strip(), "0")
+
+    def test_slow_baseline_does_not_consume_rotation_wait(self):
+        run, evidence = self.run_script("slow-baseline")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        root = evidence.parents[3]
+        timing = json.loads((root / "rotation-wait.json").read_text())
+        self.assertEqual(timing, dict(start=250, deadline=490))
+        self.assertTrue(json.loads((evidence / "layout/summary.json").read_text())["passed"])
 
     def test_runner_failure_cannot_be_hidden_by_native_success(self):
         run, evidence = self.run_script("runner-failure")

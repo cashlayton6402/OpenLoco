@@ -26,6 +26,15 @@
     // Otherwise a fast host could advance before this test has read the UUID.
     NSLog(@"OpenLoco rotation ready: %@", session);
 
+    // The host must finish capturing AND validating the portrait baseline before
+    // the 240-second rotation wait starts. The host waits for our acceptance log
+    // before sending the setup acknowledgement that starts native settling.
+    NSString* baselineMarker = [NSString stringWithFormat:@"rotation:%@:baseline-captured", session];
+    NSPredicate* captured = [NSPredicate predicateWithFormat:@"exists == YES AND value == %@", baselineMarker];
+    XCTNSPredicateExpectation* baseline = [[XCTNSPredicateExpectation alloc] initWithPredicate:captured object:button];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[ baseline ] timeout:900], XCTWaiterResultCompleted, @"Host did not capture and validate this session's portrait baseline");
+    NSLog(@"OpenLoco baseline accepted: %@", session);
+
     NSArray<NSString*>* steps = @[ @"landscape-left", @"landscape-right", @"portrait-return" ];
     // UIInterfaceOrientation landscapeLeft (3) is UIDeviceOrientation landscapeRight (4).
     NSArray<NSNumber*>* orientations = @[ @(UIDeviceOrientationLandscapeRight), @(UIDeviceOrientationLandscapeLeft), @(UIDeviceOrientationPortrait) ];

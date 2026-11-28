@@ -9,6 +9,7 @@ import runpy
 import shutil
 import struct
 import subprocess
+import sys
 import time
 import uuid
 
@@ -93,21 +94,21 @@ def write_ack(folder, session, step):
     temporary.replace(folder / "ios-layout-ack.json")
 
 
-def wait_driver_ready(log, session, timeout=180, clock=time.monotonic, pause=time.sleep):
+def wait_driver_ready(log, session, timeout=180, clock=time.monotonic, pause=time.sleep, phase="rotation ready"):
     deadline = clock() + timeout
-    marker = f"OpenLoco rotation ready: {session}"
+    marker = f"OpenLoco {phase}: {session}"
     while clock() < deadline:
         if log.is_file() and any(line.rstrip().endswith(marker) for line in log.read_text(errors="replace").splitlines()):
             return
         pause(0.2)
-    raise TimeoutError("UI rotation driver did not acknowledge this setup session")
+    raise TimeoutError(f"UI rotation driver did not acknowledge this setup session: {phase}")
 
 
-def capture(device, path):
+def capture(device, path, timeout=120):
     try:
         tool = shutil.which("xcrun")
         require(tool is not None, "xcrun screenshot tool not found")
-        subprocess.run([tool, "simctl", "io", device, "screenshot", str(path)], check=True, timeout=120, capture_output=True, text=True)
+        subprocess.run([tool, "simctl", "io", device, "screenshot", str(path)], check=True, timeout=timeout, capture_output=True, text=True)
     except subprocess.CalledProcessError as error:
         raise RuntimeError(f"Raw screenshot failed: {error.stderr}") from error
 
@@ -117,11 +118,14 @@ def run_suite(device, folder, evidence, baseline, capture_screen=capture, wait=w
     target = evidence / "layout"
     target.mkdir(parents=True, exist_ok=True)
     summary = dict(passed=False, session=session, steps=[], rotationDriver="XCUIDevice.orientation",
-                   resizeScope="actual-UIWindow-frame; not-iPadOS-window-manager-drag")
+                   baselineAccepted=False, resizeScope="actual-UIWindow-frame; not-iPadOS-window-manager-drag")
     try:
         require(type(session) is str and str(uuid.UUID(session)).upper() == session.upper(), "Simulator layout mode/session missing")
         require(baseline.get("interfaceOrientation") == 1, "Device-rotation suite must start in portrait")
         wait_driver_ready(evidence / "ui-rotation.log", session)
+        write_ack(folder, session, "baseline-captured")
+        wait_driver_ready(evidence / "ui-rotation.log", session, phase="baseline accepted")
+        summary["baselineAccepted"] = True
         write_ack(folder, session, "setup")
         previous_frames = baseline["frames"]
         for expected in STEPS:
@@ -148,10 +152,27 @@ def run_suite(device, folder, evidence, baseline, capture_screen=capture, wait=w
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("device")
-    parser.add_argument("container", type=Path)
-    parser.add_argument("evidence", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    screenshot = commands.add_parser("capture-baseline", help="Capture the unmodified display with a 300-second limit")
+    screenshot.add_argument("device")
+    screenshot.add_argument("path", type=Path)
+    suite = commands.add_parser("check")
+    suite.add_argument("device")
+    suite.add_argument("container", type=Path)
+    suite.add_argument("evidence", type=Path)
     args = parser.parse_args()
+    if args.command == "capture-baseline":
+        try:
+            capture(args.device, args.path, timeout=300)
+        except subprocess.TimeoutExpired:
+            print("Baseline screenshot timed out after 300 seconds", file=sys.stderr)
+            sys.exit(124)
+        except RuntimeError as error:
+            if isinstance(error.__cause__, subprocess.CalledProcessError):
+                print(str(error), file=sys.stderr)
+                sys.exit(error.__cause__.returncode)
+            raise
+        sys.exit(0)
     baseline = json.loads((args.evidence / "ios-smoke-result.json").read_text())
     VERIFY["verify_smoke"](baseline, args.evidence / "setup-screen.png")
     print(json.dumps(run_suite(args.device, args.container / "Library/Application Support/OpenLoco", args.evidence, baseline), indent=2))

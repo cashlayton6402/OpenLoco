@@ -335,12 +335,12 @@ namespace
         return true;
     }
 
-    bool layoutAcknowledged(const AppState& app)
+    bool layoutAcknowledged(const AppState& app, NSString* expectedStep = nil)
     {
         NSData* data = [NSData dataWithContentsOfFile:layoutPath(@"ios-layout-ack.json")];
         id ack = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nullptr] : nil;
         const int index = app.layout.index();
-        NSString* step = index < 0 ? @"setup" : [NSString stringWithUTF8String:OpenLoco::Ios::kLayoutSteps[index].name];
+        NSString* step = expectedStep ?: (index < 0 ? @"setup" : [NSString stringWithUTF8String:OpenLoco::Ios::kLayoutSteps[index].name]);
         return [ack isKindOfClass:NSDictionary.class] && [ack[@"session"] isEqual:app.layoutSession] && [ack[@"step"] isEqual:step];
     }
 
@@ -362,7 +362,10 @@ namespace
         const int index = app.layout.index();
         if (index < 0)
         {
-            NSString* marker = [NSString stringWithFormat:@"rotation:%@:setup", app.layoutSession];
+            // Baseline capture is a separate phase. It cannot start the native
+            // settle clock; only the later setup acknowledgement advances it.
+            NSString* phase = layoutAcknowledged(app, @"baseline-captured") ? @"baseline-captured" : @"setup";
+            NSString* marker = [NSString stringWithFormat:@"rotation:%@:%@", app.layoutSession, phase];
             if (![app.setup.checkButton.accessibilityValue isEqual:marker])
             {
                 app.setup.checkButton.accessibilityValue = marker;

@@ -43,6 +43,7 @@ device="$(xcrun simctl create OpenLoco-Unsigned-Smoke "$device_type" "$runtime")
 container=""
 rotation_pid=""
 rotation_status=""
+baseline_capture_attempted=0
 printf 'runtime=%s\ndevice-type=%s\ndevice=%s\narchitecture=%s\npreset=%s\n' "$runtime" "$device_type" "$device" "$ios_arch" "$ios_preset" > "$evidence/simulator-environment.txt"
 phase() {
     printf '%s phase=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" | tee -a "$evidence/simulator-phases.txt"
@@ -59,7 +60,9 @@ cleanup() {
             [[ ! -f "$smoke_source" ]] || cp "$smoke_source" "$evidence/$name"
         done
     fi
-    [[ -f "$evidence/setup-screen.png" ]] || xcrun simctl io "$device" screenshot "$evidence/setup-screen.png"
+    if [[ ! -f "$evidence/setup-screen.png" && "$baseline_capture_attempted" -eq 0 ]]; then
+        python3 "$root/scripts/check-ios-layout.py" capture-baseline "$device" "$evidence/setup-screen.png"
+    fi
     xcrun simctl spawn "$device" log show --last 10m --style compact --predicate 'process == "OpenLoco"' > "$evidence/simulator-console.txt"
     if [[ -n "$rotation_pid" && -z "$rotation_status" ]]; then
         # Stop only this invocation's child; preserve the original test failure.
@@ -90,8 +93,8 @@ phase launch-ui-rotation-test
 xcodebuild -project "$rotation_project" -scheme Rotation -configuration Debug \
     -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
     -derivedDataPath "$rotation_derived" -parallel-testing-enabled NO \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 1800 \
-    -maximum-test-execution-time-allowance 1800 \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 2700 \
+    -maximum-test-execution-time-allowance 2700 \
     -resultBundlePath "$evidence/rotation-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult" \
     ARCHS="$ios_arch" ONLY_ACTIVE_ARCH=YES \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
@@ -124,12 +127,13 @@ fi
 cp "$result" "$evidence/ios-smoke-result.json"
 # Capture diagnostics before validation so failures retain the unmodified image.
 phase capture-screen
-xcrun simctl io "$device" screenshot "$evidence/setup-screen.png"
+baseline_capture_attempted=1
+python3 "$root/scripts/check-ios-layout.py" capture-baseline "$device" "$evidence/setup-screen.png"
 phase validate
 python3 "$root/scripts/verify-ios-evidence.py" smoke "$evidence/ios-smoke-result.json" \
     "$evidence/setup-screen.png" 2>&1 | tee "$evidence/screen-validation.txt"
 phase rotation-and-window-frame-checks
-python3 "$root/scripts/check-ios-layout.py" "$device" "$container" "$evidence"
+python3 "$root/scripts/check-ios-layout.py" check "$device" "$container" "$evidence"
 phase wait-for-ui-rotation-test
 deadline=$((SECONDS + 120))
 while kill -0 "$rotation_pid" >/dev/null 2>&1 && ((SECONDS < deadline)); do
