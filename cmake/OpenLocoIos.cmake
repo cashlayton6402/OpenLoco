@@ -1,5 +1,5 @@
 # The first iOS target is an asset-free setup shell, linked against the full core.
-# Gameplay startup and original-data import follow in separately approved stages.
+# Original-data import uses a private copy; gameplay startup remains a later stage.
 set(OPENLOCO_IOS_BUNDLE_ID "io.openloco.ios.development" CACHE STRING "Unsigned iOS bundle identifier")
 set(OPENLOCO_IOS_BUILD_NUMBER "1" CACHE STRING "Numeric iOS build number")
 
@@ -28,7 +28,7 @@ set_target_properties(App PROPERTIES
 # A setup-only shell otherwise leaves much of the core archive unreferenced.
 # Force it into the link so the unsigned spike actually verifies engine symbols.
 target_link_options(App PRIVATE "LINKER:-force_load,$<TARGET_FILE:OpenLoco>")
-target_link_libraries(App PRIVATE "-framework UIKit" "-framework Foundation")
+target_link_libraries(App PRIVATE "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers")
 
 set(ios_asset_catalog "${CMAKE_CURRENT_BINARY_DIR}/Assets.xcassets")
 file(MAKE_DIRECTORY "${ios_asset_catalog}/AppIcon.appiconset")

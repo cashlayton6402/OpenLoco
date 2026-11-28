@@ -1,10 +1,71 @@
 # Unsigned iPad feasibility target (M0–M3)
 
-This target builds the native engine and an asset-free iOS setup shell. It does
-not start gameplay, import Locomotion data, or provide finished touch controls.
+This target builds the native engine and an asset-free iOS setup shell with
+local import of the user's original Locomotion data. It does not start gameplay
+or provide finished touch controls.
 No signing credentials, Apple membership, paid service or game data is needed
 for compilation and simulator testing. Unsigned device bundles cannot launch
 on a stock iPad.
+
+## Import your own Locomotion files
+
+In a newly built app, tap **Import game files…** and choose an installation
+folder in Files. Select the folder containing **Data**, **ObjData** and
+**Scenarios**, rather than Data alone, an installer, ZIP, saved game or scenario.
+If transferring from Windows, copy those three folders into a Locomotion folder,
+transfer it using your chosen Files provider, and download/unzip it on the iPad
+before selecting it. No original game files are distributed with OpenLoco.
+
+The import copies only top-level Data/*.dat, ObjData/*.dat and Scenarios/*.sc5.
+Saved games, scores, desktop settings, executables and unrelated files are not
+copied. Folder/file case variations are accepted and normalized in the private
+copy; case-colliding names and links are rejected. Nested asset folders are not
+searched. There must be g1.dat and css1.dat plus at least one object and scenario.
+
+Graphics checks cover the disc/GOG and Steam G1 headers, length and sprite
+offsets. Sound checks cover CSS1 table and sample bounds. Object checks cover
+the 16-byte header's presence and Sawyer chunk encoding/length; scenario checks
+cover the first chunk and whole-file checksum. These are structural import
+checks, not complete sprite/audio decompression, object checksum verification,
+scenario decoding or proof that every scenario's dependencies are installed.
+Complete engine compatibility still needs a later gameplay startup test with
+the user's legally obtained files.
+
+Copying and checking run off the main thread with progress and **Cancel import**.
+Every destination file is compared byte-for-byte with its source before a
+second structural check of the staged folder. Limits are 2 GiB per file, 8 GiB
+total and 30,000 files. Available private storage must cover the new copy plus
+64 MiB spare; the existing import remains during replacement. Storage can change
+after that check, so write failures still abort safely. A provider that cannot
+deliver local files produces an error with download/retry instructions; automatic
+background cloud downloads and ZIP extraction are not implemented.
+
+The final copy lives at Application Support/OpenLoco/Locomotion, matching
+Platform.Ios.mm's existing engine search path. It survives relaunch without
+keeping an external URL or access bookmark. Import uses Apple's directory picker,
+retains its security-scoped grant through coordinated reads and releases it
+afterward; see [Apple's directory access documentation](https://developer.apple.com/documentation/uikit/providing-access-to-directories).
+The selected source folder is read only.
+
+Locomotion.importing is staging; Locomotion.previous retains the old copy across
+the two renames used for replacement. On relaunch, a valid final copy wins, or
+the previous copy is restored. Incomplete staging is removed; an unrecoverable
+backup is retained and reported. This handles process interruption; it is not a
+claim of power-loss durability or a substitute for keeping the original files.
+Cancelling after the final commit can still report a successful import.
+
+After success the setup screen confirms that data is stored. **Replace game
+data…** asks before choosing a replacement. This version still does not start
+the game. The already sideloaded setup prototype will retain its old placeholder
+until a newly built version is installed. App deletion removes the private copy;
+update retention also depends on installing over the same signed app identity.
+
+Portable importer fixtures contain synthetic envelopes only. They exercise
+copying, validation failures, cancellation, source/copy changes, write failures
+and recovery. Native Files-provider behavior, real original assets, actual disk
+exhaustion and relaunch/update behavior on iPad must still be verified after an
+approved Apple build. Case-collision and symlink fixtures run only when the host
+filesystem permits them.
 
 ## Build on an Intel or Apple Silicon Mac
 
@@ -115,8 +176,10 @@ serial; desktop builds retain their existing parallel path by default.
 The smoke mode renders multiple frames and invokes the real setup button and
 cancel/retry handlers on separate run-loop turns. It emits a JSON result and a
 simulator screenshot. It is not a gesture/playability test, XCTest tap test,
-asset-format validation or physical-device test. Import cancellation/invalid
-game-data tests must be added with the actual importer in M6.
+asset-format validation or physical-device test. Smoke/layout launch flags use
+the original deterministic dialog fixture and never open the interactive Files
+picker. Separate portable importer tests run in the same CTest project; the
+existing smoke result does not establish that the real importer ran.
 
 The transition sequence is shared with portable C++ regression tests. A button
 is dispatched once, then the test waits for its alert's presentation completion;
@@ -244,4 +307,4 @@ versions. A pristine `git archive` can be built separately by passing
 falls back to the CMake project version because `.git` is absent.
 
 Do not publish the workflow/source or trigger cloud runs without the owner's
-approval. Signing, device installation and data import are later gates.
+approval. Signing and device installation remain separate owner-approved steps.

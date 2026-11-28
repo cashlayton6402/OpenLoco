@@ -1,6 +1,9 @@
 if (OPENLOCO_IOS)
     set(private_files
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Main.Ios.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameData.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameDataImporter.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameDataImporter.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosSetupSmoke.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosLayoutChecks.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosViewGeometry.h")

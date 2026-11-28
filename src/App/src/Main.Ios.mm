@@ -1,3 +1,4 @@
+#include "IosGameDataImporter.h"
 #include "IosLayoutChecks.h"
 #include "IosSetupSmoke.h"
 #include "IosViewGeometry.h"
@@ -25,6 +26,8 @@
 @property (nonatomic) NSUInteger dialogsPresented;
 @property (nonatomic) NSUInteger dialogsDismissed;
 @property (nonatomic, strong) UIScrollView* setupScroll;
+@property (nonatomic, strong) OpenLocoGameDataImporter* importer;
+@property (nonatomic) BOOL automatedCheck;
 - (void)checkGameData;
 - (void)cancelCheck;
 - (void)retryCheck;
@@ -53,7 +56,7 @@
     title.accessibilityIdentifier = @"setup.title";
 
     UILabel* description = [UILabel new];
-    description.text = @"Your railway starts here.\n\nThis early build opens the setup screen. Game data import and gameplay are not available yet.\n\nNo original game files are included.";
+    description.text = @"Your railway starts here.\n\nImport your own Locomotion installation folder using Files. Download or unzip it first; select the folder containing Data, ObjData and Scenarios.\n\nNo original game files are included. Gameplay will be available in a later build.";
     description.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     description.textColor = UIColor.whiteColor;
     description.numberOfLines = 0;
@@ -71,7 +74,11 @@
     [self.checkButton addTarget:self action:@selector(checkGameData) forControlEvents:UIControlEventTouchUpInside];
     self.checkButton.accessibilityIdentifier = @"setup.check";
 
-    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.checkButton ]];
+    UIButton* cancelImport = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancelImport setTitle:@"Cancel import" forState:UIControlStateNormal];
+    cancelImport.accessibilityIdentifier = @"setup.cancel-import";
+    cancelImport.hidden = YES;
+    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.checkButton, cancelImport ]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 24;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -81,6 +88,8 @@
     preferredHeight.priority = UILayoutPriorityDefaultLow;
     NSLayoutConstraint* preferredWidth = [stack.widthAnchor constraintEqualToAnchor:content.widthAnchor constant:-64];
     preferredWidth.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint* cancelHeight = [cancelImport.heightAnchor constraintGreaterThanOrEqualToConstant:48];
+    cancelHeight.priority = UILayoutPriorityDefaultHigh; // UIStackView collapses a hidden arranged view to zero.
     [NSLayoutConstraint activateConstraints:@[
         [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
@@ -106,17 +115,28 @@
         [stack.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor
                                                      constant:-24],
         [self.checkButton.heightAnchor constraintGreaterThanOrEqualToConstant:48],
+        cancelHeight,
     ]];
+    if (!self.automatedCheck)
+    {
+        self.importer = [[OpenLocoGameDataImporter alloc] initWithHost:self status:self.statusLabel button:self.checkButton cancel:cancelImport];
+        [self.importer refresh];
+    }
 }
 
 - (void)checkGameData
 {
+    if (!self.automatedCheck)
+    {
+        [self.importer chooseFolder];
+        return;
+    }
     if (self.activeAlert != nil || self.dialogTransitionPending || self.presentedViewController != nil || self.view.window == nil)
     {
         return;
     }
     self.checks++;
-    // Deliberately no importer or engine startup in the unsigned-build milestone.
+    // Deterministic presentation smoke fixture; never opens a system Files picker.
     self.statusLabel.text = @"Game data import is not available in this build.";
     UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Game data needed"
                                                                    message:@"Keep your own copy of Locomotion ready. Import will be available in a later build."
@@ -530,6 +550,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
         return SDL_APP_FAILURE;
     }
     state.setup = [OpenLocoSetupController new];
+    state.setup.automatedCheck = state.smokeTest;
     [root addChildViewController:state.setup];
     state.setup.view.translatesAutoresizingMaskIntoConstraints = NO;
     [root.view addSubview:state.setup.view];
