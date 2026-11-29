@@ -1,6 +1,7 @@
 #pragma once
 
 #include <OpenLoco/Engine/Ui/Point.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,13 @@ namespace OpenLoco::Config
 
 namespace OpenLoco::Ui
 {
+    enum class WindowType : uint8_t;
+    void setTouchInputEnabled(bool enabled);
+    bool isTouchInputEnabled();
+    void setTouchCursor(std::optional<Point> point);
+    void setTouchToolPosition(std::optional<Point> point);
+    void focusTouchKeyboard(WindowType type, uint16_t number, int16_t widgetIndex);
+    void hideTouchKeyboard();
     struct Viewport;
 
     struct ScreenInfo

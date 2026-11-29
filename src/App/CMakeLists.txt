@@ -4,8 +4,6 @@ if (OPENLOCO_IOS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameData.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameDataImporter.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameDataImporter.mm"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameControls.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameControls.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameInput.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosEventBridge.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosSetupSmoke.h"
@@ -15,7 +13,8 @@ else()
     set(private_files "${CMAKE_CURRENT_SOURCE_DIR}/src/Main.cpp")
 endif()
 
-list(APPEND private_files "${CMAKE_CURRENT_SOURCE_DIR}/src/EngineSession.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/EngineSession.cpp")
+list(APPEND private_files "${CMAKE_CURRENT_SOURCE_DIR}/src/EngineSession.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/EngineSession.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/GameTouch.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/GameTouch.cpp")
 
 set(private_link_libraries
     OpenLoco
@@ -38,11 +37,14 @@ loco_add_executable(App
 )
 
 set_target_properties(App PROPERTIES OUTPUT_NAME OpenLoco)
+target_include_directories(App PRIVATE "${CMAKE_SOURCE_DIR}/src/OpenLoco/include/OpenLoco")
 
 option(OPENLOCO_BUILD_ENGINE_PROBE "Build the opt-in callback-engine integration probe" OFF)
 if(OPENLOCO_BUILD_ENGINE_PROBE AND WIN32)
     target_compile_definitions(Platform PRIVATE OPENLOCO_RUNTIME_PROBE_STORAGE=1)
     add_executable(EngineSessionProbe "${CMAKE_CURRENT_SOURCE_DIR}/src/EngineSession.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/GameTouch.cpp"
+        "${CMAKE_SOURCE_DIR}/scripts/tests/ios-engine/TouchChecks.cpp"
         "${CMAKE_SOURCE_DIR}/scripts/tests/ios-engine/Probe.cpp")
     target_link_libraries(EngineSessionProbe PRIVATE ${private_link_libraries} OpenLocoCommonInterface)
     target_compile_definitions(EngineSessionProbe PRIVATE SDL_MAIN_HANDLED)

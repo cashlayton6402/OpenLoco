@@ -33,6 +33,8 @@ static void require(bool condition, const char* message)
     }
 }
 
+void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
+
 static void frames(OpenLoco::App::EngineSession& engine, int count)
 {
     for (int i = 0; i < count; ++i)
@@ -125,6 +127,7 @@ int main(int argc, char** argv)
         require(OpenLoco::ScenarioManager::getScenarioTicks() > before, "Advance the actual world simulation");
         std::cout << "PASS real scenario gameplay, simulation ticks=" << OpenLoco::ScenarioManager::getScenarioTicks() << '\n';
         screenshot(fs::u8path(argv[1]) / "gameplay.png");
+        runTouchChecks(engine, window, fs::u8path(argv[1]));
         OpenLoco::GameCommands::setUpdatingCompanyId(OpenLoco::CompanyManager::getControllingId());
         auto purchased = OpenLoco::EntityId::null;
         for (uint16_t index = 0; index < OpenLoco::ObjectManager::getMaxObjects(OpenLoco::ObjectType::vehicle); ++index)

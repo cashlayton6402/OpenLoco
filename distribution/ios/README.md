@@ -77,13 +77,26 @@ The frontend supplies SDL callback events to that engine and presents its
 palette framebuffer through Metal in the existing iOS window. Window points
 are used consistently for rendering and pointer coordinates on Retina displays.
 
-Tap/drag sends left mouse input. Expand the movable **Controls** handle for:
+Touch input is automatic; there is no Controls panel or tap/pan mode selector.
+Tap buttons, rows and tabs to select them. Drag the map to pan and spread/pinch
+two fingers to zoom in/out. The gesture is classified before sending a click,
+so starting a pan or pinch does not also select or place something. Lists can
+be dragged to scroll; window captions can be dragged to move their windows.
 
-- **Mode: pan / right-click**: a contact sends right mouse input; drag to pan
-  the map, or tap to perform the game's right-click action. Toggle back for
-  selecting, building and placing vehicles.
-- **Cancel / Escape**, **Zoom in**, **Zoom out**, **Show / hide keyboard** and
-  **Pause / resume**. Drag the handle to uncover game buttons, or collapse it.
+Tap a text box to open the software keyboard, including when the same box is
+already focused after dismissing the keyboard. Closing the field's window or
+choosing a non-text control hides it. Use the game's pause control as usual.
+
+When initially positioning track or road, tap a map location to show its ghost
+preview. A tap somewhere else moves that preview without building or charging
+money. Tap the same location again to confirm placement. Changing the piece,
+gradient, rotation, bridge or modifications requires a new preview before
+confirmation. Panning, zooming, rotation/window changes and cancellation discard
+the pending confirmation. After the initial piece, use the existing construction
+window for the next connected pieces and its reposition control to start elsewhere.
+
+Tap the toolbar's file/options icon once to leave its menu open; then tap the
+desired row. The default Save item is not activated by the opening tap.
 
 Use the keyboard for owner/company names and save filenames. Save through the
 game's menu and use its Load game screen to reopen saves. Saves and configuration
@@ -96,13 +109,13 @@ The app pauses audio and releases held pointer input on backgrounding; the
 simulation clock resets on resume rather than catching up time spent suspended.
 Legacy game progress/save dialogs service the UIKit run loop while recursive
 engine updates are blocked. Exiting the engine returns to setup. Startup or
-update exceptions also return to setup with an error. Rotation/resizing is
-applied at an engine callback boundary; a blocking game dialog can defer it
-until that dialog closes.
+update exceptions also return to setup with an error. Rotation/resizing cancels
+contacts measured against the old geometry and is applied at an input boundary,
+including within the game's blocking file dialog.
 
 This is an initial gameplay slice, with the existing desktop-sized game UI.
-There is no pinch gesture, redesigned toolbar, multiplayer support or completed
-touch usability pass. Do not infer physical-device gameplay, Metal correctness,
+There is no redesigned toolbar, multiplayer support or completed touch usability
+pass. Do not infer physical-device gameplay, Metal correctness,
 audio, keyboard or background/modal behavior from a Windows test.
 
 ### Local engine integration check (Windows)
@@ -116,7 +129,12 @@ status zero and the final `PASS COMPLETE engine integration probe` line.
 
 The probe exercises shared startup, title rendering, callback input opening
 scenario selection, Boulder Breakers gameplay, world ticks, vehicle purchase,
-save/reload and session restart. Its screenshots and saves remain local and
+save/reload and session restart. Raw-finger regressions also exercise vehicle and
+station tabs/close buttons, Options selection, the blocking Save dialog's Cancel
+and Save actions, keyboard requests, drag/pinch and real track/road preview versus
+confirmed construction. Use a fresh disposable user directory for each run so
+the Save test does not encounter a prior file's overwrite prompt.
+Its screenshots and saves remain local and
 must not be uploaded as CI artifacts or included in source review packages.
 Only this opt-in diagnostic build recognizes `OPENLOCO_ENGINE_PROBE_USER_DIR`
 on Windows; normal builds use their existing user-directory behavior. Configure

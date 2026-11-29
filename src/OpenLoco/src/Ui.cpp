@@ -74,6 +74,47 @@ namespace OpenLoco::Ui
 
     static SDL_Window* _window;
     static bool _logicalWindowCoordinates = false;
+    static bool _touchInputEnabled = false;
+    static std::optional<Point> _touchCursor;
+    static std::optional<Point> _touchToolPosition;
+
+    void setTouchInputEnabled(bool enabled)
+    {
+        if (!enabled)
+        {
+            hideTouchKeyboard();
+            _touchCursor.reset();
+            _touchToolPosition.reset();
+        }
+        _touchInputEnabled = enabled;
+    }
+    bool isTouchInputEnabled() { return _touchInputEnabled; }
+    void setTouchCursor(std::optional<Point> point) { _touchCursor = point; }
+    void setTouchToolPosition(std::optional<Point> point) { _touchToolPosition = point; }
+    void focusTouchKeyboard(WindowType type, uint16_t number, int16_t widgetIndex)
+    {
+        if (!_touchInputEnabled || _window == nullptr)
+        {
+            return;
+        }
+        auto* window = WindowManager::find(type, number);
+        if (window == nullptr || widgetIndex < 0 || static_cast<size_t>(widgetIndex) >= window->widgets.size())
+        {
+            return;
+        }
+        const auto& widget = window->widgets[widgetIndex];
+        const float scale = Config::get().scaleFactor;
+        SDL_Rect area{ static_cast<int>((window->x + widget.left) * scale), static_cast<int>((window->y + widget.top) * scale), static_cast<int>(widget.width() * scale), static_cast<int>(widget.height() * scale) };
+        SDL_SetTextInputArea(_window, &area, 0);
+        SDL_StartTextInput(_window);
+    }
+    void hideTouchKeyboard()
+    {
+        if (_touchInputEnabled && _window != nullptr)
+        {
+            SDL_StopTextInput(_window);
+        }
+    }
     static std::array<SDL_Cursor*, kNumCursors> _cursors;
     static CursorId _currentCursor = CursorId::pointer;
 
@@ -461,6 +502,10 @@ namespace OpenLoco::Ui
 
     Point getCursorPos()
     {
+        if (_touchCursor)
+        {
+            return *_touchCursor;
+        }
         float x = 0, y = 0;
         SDL_GetMouseState(&x, &y);
         return { static_cast<int32_t>(x), static_cast<int32_t>(y) };
@@ -902,6 +947,15 @@ namespace OpenLoco::Ui
     // 0x004CD422
     static void processMouseTool(int16_t x, int16_t y)
     {
+        if (_touchInputEnabled && _touchCursor)
+        {
+            if (!_touchToolPosition)
+            {
+                return;
+            }
+            x = _touchToolPosition->x;
+            y = _touchToolPosition->y;
+        }
         if (!Input::hasFlag(Input::Flags::toolActive))
         {
             return;
@@ -922,6 +976,7 @@ namespace OpenLoco::Ui
     // 0x004C96E7
     void handleInput()
     {
+        Input::prepareTouchInput();
         if (MultiPlayer::resetFlag(MultiPlayer::flags::flag_10))
         {
             Windows::CompanyWindow::openAndSetName();
@@ -1038,6 +1093,7 @@ namespace OpenLoco::Ui
     // 0x004C98CF
     void minimalHandleInput()
     {
+        Input::prepareTouchInput();
         WindowManager::callHandleInputBeginEventOnAllWindows();
 
         WindowManager::invalidateAllWindowsAfterInput();

@@ -20,6 +20,22 @@ namespace OpenLoco::Input
     static float _cursorDragRemainderX;
     static float _cursorDragRemainderY;
     static bool _exitRequested = false;
+    static void (*_touchInputHook)(void*) = nullptr;
+    static void* _touchInputContext = nullptr;
+
+    void setTouchInputHook(void (*hook)(void*), void* context)
+    {
+        _touchInputHook = hook;
+        _touchInputContext = context;
+    }
+
+    void prepareTouchInput()
+    {
+        if (_touchInputHook != nullptr)
+        {
+            _touchInputHook(_touchInputContext);
+        }
+    }
 
     void init()
     {
@@ -184,6 +200,7 @@ namespace OpenLoco::Input
 
             case SDL_EVENT_MOUSE_MOTION:
             {
+                Ui::setTouchCursor(e.motion.which == SDL_TOUCH_MOUSEID ? std::optional(Ui::Point{ static_cast<int32_t>(e.motion.x), static_cast<int32_t>(e.motion.y) }) : std::nullopt);
                 auto scaleFactor = Config::get().scaleFactor;
                 auto x = static_cast<int32_t>(e.motion.x / scaleFactor);
                 auto y = static_cast<int32_t>(e.motion.y / scaleFactor);
@@ -200,14 +217,23 @@ namespace OpenLoco::Input
                 auto scaleFactor = Config::get().scaleFactor;
                 const auto x = static_cast<int32_t>(e.button.x / scaleFactor);
                 const auto y = static_cast<int32_t>(e.button.y / scaleFactor);
+                if (e.button.which == SDL_TOUCH_MOUSEID)
+                {
+                    Ui::setTouchCursor(Ui::Point{ static_cast<int32_t>(e.button.x), static_cast<int32_t>(e.button.y) });
+                    moveMouse(x, y, 0, 0);
+                }
+                else
+                {
+                    Ui::setTouchCursor(std::nullopt);
+                }
                 setPendingMouseInputUpdate();
                 switch (e.button.button)
                 {
                     case SDL_BUTTON_LEFT:
-                        enqueueMouseButton({ { x, y }, 1 });
+                        enqueueMouseButton({ { x, y }, 1, e.button.which == SDL_TOUCH_MOUSEID });
                         break;
                     case SDL_BUTTON_RIGHT:
-                        enqueueMouseButton({ { x, y }, 2 });
+                        enqueueMouseButton({ { x, y }, 2, e.button.which == SDL_TOUCH_MOUSEID });
                         setRightMouseButtonDown(true);
                         break;
                 }
@@ -218,14 +244,23 @@ namespace OpenLoco::Input
                 auto scaleFactor = Config::get().scaleFactor;
                 const auto x = static_cast<int32_t>(e.button.x / scaleFactor);
                 const auto y = static_cast<int32_t>(e.button.y / scaleFactor);
+                if (e.button.which == SDL_TOUCH_MOUSEID)
+                {
+                    Ui::setTouchCursor(Ui::Point{ static_cast<int32_t>(e.button.x), static_cast<int32_t>(e.button.y) });
+                    moveMouse(x, y, 0, 0);
+                }
+                else
+                {
+                    Ui::setTouchCursor(std::nullopt);
+                }
                 setPendingMouseInputUpdate();
                 switch (e.button.button)
                 {
                     case SDL_BUTTON_LEFT:
-                        enqueueMouseButton({ { x, y }, 3 });
+                        enqueueMouseButton({ { x, y }, 3, e.button.which == SDL_TOUCH_MOUSEID });
                         break;
                     case SDL_BUTTON_RIGHT:
-                        enqueueMouseButton({ { x, y }, 4 });
+                        enqueueMouseButton({ { x, y }, 4, e.button.which == SDL_TOUCH_MOUSEID });
                         setRightMouseButtonDown(false);
                         break;
                 }

@@ -927,6 +927,11 @@ namespace OpenLoco::Ui::WindowManager
         auto type = window->type;
         uint16_t number = window->number;
 
+        if (Input::isFocused(type, number))
+        {
+            Input::resetFocus();
+        }
+
         window->callClose();
 
         // Lookup the actual window again as it may have been changed.

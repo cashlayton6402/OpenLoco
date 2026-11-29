@@ -11,6 +11,9 @@ namespace OpenLoco::Input
 {
     // Shared by desktop polling and UIKit/SDL callback delivery.
     bool processEvent(const SDL_Event& event);
+    void setTouchInputHook(void (*hook)(void*), void* context);
+    void prepareTouchInput();
+    void cancelTouchPointer();
     enum class MouseButton : uint16_t
     {
         released = 0,
@@ -146,6 +149,7 @@ namespace OpenLoco::Input
     {
         Ui::Point pos;
         uint32_t button;
+        bool touch = false;
     };
     void enqueueMouseButton(const QueuedMouseInput& input);
     MouseButton nextMouseInput(int32_t& x, int32_t& y);

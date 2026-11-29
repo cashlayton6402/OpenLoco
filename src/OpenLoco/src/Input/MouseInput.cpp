@@ -102,6 +102,26 @@ namespace OpenLoco::Input
 
     static int32_t _cursorWheel;
     static std::queue<QueuedMouseInput> _mouseQueue;
+    static bool _touchButtonEvent = false;
+    static bool _touchOpenedDropdown = false;
+
+    void cancelTouchPointer()
+    {
+        stopCursorDrag();
+        if (hasFlag(Flags::widgetPressed))
+        {
+            WindowManager::invalidateWidget(_pressedWindowType, _pressedWindowNumber, _pressedWidgetIndex);
+        }
+        WindowManager::close(WindowType::dropdown);
+        _mouseQueue = {};
+        _rightMouseButtonDown = false;
+        _pendingMouseInputUpdate = false;
+        _mouseDeltaX = _mouseDeltaY = 0;
+        _touchButtonEvent = _touchOpenedDropdown = false;
+        resetFlag(Flags::leftMousePressed | Flags::rightMousePressed | Flags::widgetPressed);
+        state(State::reset);
+        _clickRepeatTicks = 0;
+    }
 
     static constexpr auto kScrollWidgetTooltips = Utility::buildLookupTable<Ui::ScrollPart, StringId>({
         { Ui::ScrollPart::hscrollbarButtonLeft, StringIds::tooltip_scroll_left },
@@ -131,6 +151,8 @@ namespace OpenLoco::Input
         _mouseDeltaX = _mouseDeltaY = _cursorWheel = 0;
         _rightMouseButtonDown = false;
         _mouseQueue = {};
+        _touchButtonEvent = _touchOpenedDropdown = false;
+        resetFocus();
 
         World::resetMapSelectionFlags();
     }
@@ -277,12 +299,14 @@ namespace OpenLoco::Input
         _focusedWidgetIndex = index;
 
         setFlag(Flags::widgetFocused);
+        Ui::focusTouchKeyboard(type, number, index);
     }
 
     void resetFocus()
     {
         _focusedWindowType = WindowType::undefined;
         resetFlag(Flags::widgetFocused);
+        Ui::hideTouchKeyboard();
     }
 
     // 0x004C6E65
@@ -383,10 +407,18 @@ namespace OpenLoco::Input
                 state(State::normal);
                 resetFlag(Flags::leftMousePressed);
                 stateNormal(button, x, y, window, widget, widgetIndex);
+                if (_touchButtonEvent && button == MouseButton::leftPressed && state() == State::dropdownActive)
+                {
+                    _touchOpenedDropdown = true;
+                }
                 break;
 
             case State::normal:
                 stateNormal(button, x, y, window, widget, widgetIndex);
+                if (_touchButtonEvent && button == MouseButton::leftPressed && state() == State::dropdownActive)
+                {
+                    _touchOpenedDropdown = true;
+                }
                 break;
 
             case State::widgetPressed:
@@ -1029,6 +1061,15 @@ namespace OpenLoco::Input
                 return;
 
             case MouseButton::leftReleased: // 2
+                if (_touchButtonEvent && _touchOpenedDropdown && Input::state() == State::dropdownActive)
+                {
+                    _touchOpenedDropdown = false;
+                    if (window != nullptr && window->type == _pressedWindowType && window->number == _pressedWindowNumber && widgetIndex == _pressedWidgetIndex)
+                    {
+                        setFlag(Flags::flag2);
+                        return; // Tap opens a menu; a subsequent tap chooses its row.
+                    }
+                }
                 doShared = true;
                 break;
 
@@ -1794,6 +1835,7 @@ namespace OpenLoco::Input
         {
             // Interrupt tutorial on mouse button input.
             auto input = dequeueMouseInput();
+            _touchButtonEvent = input && input->touch;
             if (Tutorial::state() == Tutorial::State::playing && input.has_value())
             {
                 Tutorial::stop();
