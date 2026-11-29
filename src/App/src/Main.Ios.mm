@@ -1,14 +1,26 @@
+#include "EngineSession.h"
+#include "IosEventBridge.h"
+#include "IosGameControls.h"
 #include "IosGameDataImporter.h"
+#include "IosGameInput.h"
 #include "IosLayoutChecks.h"
 #include "IosSetupSmoke.h"
 #include "IosViewGeometry.h"
+#include <OpenLoco/Audio/Audio.h>
+#include <OpenLoco/Input.h>
+#include <OpenLoco/OpenLoco.h>
 #include <OpenLoco/Platform/Platform.h>
+#include <OpenLoco/SceneManager.h>
+#include <OpenLoco/Ui.h>
+#include <OpenLoco/Ui/Window.h>
+#include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Version.hpp>
 #include <SDL3/SDL.h>
 #define SDL_MAIN_USE_CALLBACKS
 #include <SDL3/SDL_main.h>
 #include <TargetConditionals.h>
 #import <UIKit/UIKit.h>
+#include <deque>
 #include <dispatch/dispatch.h>
 #include <exception>
 #include <fstream>
@@ -28,10 +40,13 @@
 @property (nonatomic, strong) UIScrollView* setupScroll;
 @property (nonatomic, strong) OpenLocoGameDataImporter* importer;
 @property (nonatomic) BOOL automatedCheck;
+@property (nonatomic, strong) UIButton* playButton;
+@property (nonatomic) BOOL startRequested;
 - (void)checkGameData;
 - (void)cancelCheck;
 - (void)retryCheck;
 - (void)dismissGameData;
+- (void)playGame;
 @end
 
 @implementation OpenLocoSetupController
@@ -56,7 +71,7 @@
     title.accessibilityIdentifier = @"setup.title";
 
     UILabel* description = [UILabel new];
-    description.text = @"Your railway starts here.\n\nImport your own Locomotion installation folder using Files. Download or unzip it first; select the folder containing Data, ObjData and Scenarios.\n\nNo original game files are included. Gameplay will be available in a later build.";
+    description.text = @"Your railway starts here.\n\nImport your own Locomotion folder containing Data, ObjData and Scenarios, then tap Play game.\n\nUse the game's New Game screen to start a scenario. Tap or drag to interact; the movable Controls panel provides pan/right-click mode, zoom, keyboard and pause. Save using the game's menu.\n\nNo original game files are included.";
     description.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     description.textColor = UIColor.whiteColor;
     description.numberOfLines = 0;
@@ -78,7 +93,14 @@
     [cancelImport setTitle:@"Cancel import" forState:UIControlStateNormal];
     cancelImport.accessibilityIdentifier = @"setup.cancel-import";
     cancelImport.hidden = YES;
-    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.checkButton, cancelImport ]];
+    self.playButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.playButton.configuration = [UIButtonConfiguration filledButtonConfiguration];
+    [self.playButton setTitle:@"Play game" forState:UIControlStateNormal];
+    self.playButton.accessibilityIdentifier = @"setup.play";
+    self.playButton.enabled = NO;
+    self.playButton.hidden = self.automatedCheck;
+    [self.playButton addTarget:self action:@selector(playGame) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.playButton, self.checkButton, cancelImport ]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 24;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -90,6 +112,8 @@
     preferredWidth.priority = UILayoutPriorityDefaultHigh;
     NSLayoutConstraint* cancelHeight = [cancelImport.heightAnchor constraintGreaterThanOrEqualToConstant:48];
     cancelHeight.priority = UILayoutPriorityDefaultHigh; // UIStackView collapses a hidden arranged view to zero.
+    NSLayoutConstraint* playHeight = [self.playButton.heightAnchor constraintGreaterThanOrEqualToConstant:48];
+    playHeight.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
         [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
@@ -116,11 +140,20 @@
                                                      constant:-24],
         [self.checkButton.heightAnchor constraintGreaterThanOrEqualToConstant:48],
         cancelHeight,
+        playHeight,
     ]];
     if (!self.automatedCheck)
     {
         self.importer = [[OpenLocoGameDataImporter alloc] initWithHost:self status:self.statusLabel button:self.checkButton cancel:cancelImport];
         [self.importer refresh];
+    }
+}
+
+- (void)playGame
+{
+    if (!self.automatedCheck && self.importer.installed && !self.importer.busy && self.presentedViewController == nil)
+    {
+        self.startRequested = YES;
     }
 }
 
@@ -221,11 +254,136 @@ namespace
         bool background = false;
         bool layoutTest = false;
         NSString* layoutSession = nil;
+        OpenLoco::App::EngineSession engine;
+        OpenLocoGameControls* controls = nil;
+        OpenLoco::Ios::TouchButton touchButton;
+        bool inEngineCall = false;
+        bool startQueued = false;
+        bool stopRequested = false;
+        bool pendingResize = false;
+        bool terminating = false;
+        std::deque<std::string> gameActions;
 #if TARGET_OS_SIMULATOR
         OpenLoco::Ios::LayoutChecks layout;
         uint64_t layoutRequestFrame = 0;
 #endif
     };
+
+    struct EngineCall
+    {
+        bool& active;
+        explicit EngineCall(bool& value)
+            : active(value)
+        {
+            active = true;
+        }
+        ~EngineCall() { active = false; }
+    };
+
+    void releaseGamePointer(AppState& app)
+    {
+        const auto point = OpenLoco::Ui::getCursorPos();
+        app.touchButton.up();
+        for (const auto button : { SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT })
+        {
+            SDL_Event event{};
+            event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            event.button.button = button;
+            event.button.x = point.x;
+            event.button.y = point.y;
+            OpenLoco::Input::processEvent(event);
+        }
+        OpenLoco::Input::stopCursorDrag();
+    }
+
+    void gameControl(AppState& app, NSString* action)
+    {
+        if (!app.engine.running() || app.background)
+        {
+            return;
+        }
+        if ([action isEqualToString:@"keyboard"])
+        {
+            if (SDL_TextInputActive(app.window))
+            {
+                SDL_StopTextInput(app.window);
+            }
+            else
+            {
+                SDL_StartTextInput(app.window);
+            }
+        }
+        else if ([action isEqualToString:@"cancel"])
+        {
+            SDL_Event event{};
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.key = SDLK_ESCAPE;
+            OpenLoco::Input::processEvent(event);
+        }
+        else if (OpenLoco::Ui::WindowManager::getCurrentModalType() == OpenLoco::Ui::WindowType::undefined && app.gameActions.size() < 16)
+        {
+            // UIKit may call this while a progress dialog pumps its run loop.
+            // Apply world/view changes only after the suspended engine call ends.
+            app.gameActions.emplace_back(action.UTF8String);
+        }
+    }
+
+    void applyGameControls(AppState& app)
+    {
+        while (!app.gameActions.empty())
+        {
+            auto action = app.gameActions.front();
+            app.gameActions.pop_front();
+            if (OpenLoco::Ui::WindowManager::getCurrentModalType() != OpenLoco::Ui::WindowType::undefined)
+            {
+                continue;
+            }
+            auto* window = OpenLoco::Ui::WindowManager::getMainWindow();
+            if (action == "zoom-in" && window != nullptr)
+            {
+                window->viewportZoomIn(false);
+            }
+            else if (action == "zoom-out" && window != nullptr)
+            {
+                window->viewportZoomOut(false);
+            }
+            else if (action == "pause")
+            {
+                using namespace OpenLoco;
+                if (SceneManager::isPaused())
+                {
+                    SceneManager::unsetPauseFlag(PauseFlags::player);
+                }
+                else
+                {
+                    SceneManager::setPauseFlag(PauseFlags::player);
+                }
+            }
+        }
+    }
+
+    void restoreSetup(AppState& app, NSString* message)
+    {
+        if (app.controls != nil)
+        {
+            app.controls.onAction = nil;
+            [app.controls willMoveToParentViewController:nil];
+            [app.controls.view removeFromSuperview];
+            [app.controls removeFromParentViewController];
+            app.controls = nil;
+        }
+        SDL_StopTextInput(app.window);
+        app.engine.stop();
+        app.stopRequested = false;
+        app.touchButton.up();
+        app.gameActions.clear();
+        app.renderer = SDL_CreateRenderer(app.window, "metal");
+        app.setup.view.hidden = NO;
+        [app.setup.view.superview bringSubviewToFront:app.setup.view];
+        app.setup.statusLabel.text = message;
+        app.setup.checkButton.enabled = YES;
+        app.setup.playButton.enabled = app.setup.importer.installed;
+    }
 
     OpenLoco::Ios::ViewGeometry readViewGeometry(const AppState& app)
     {
@@ -524,6 +682,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
         return SDL_APP_FAILURE;
     }
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_RETURN_KEY_HIDES_IME, "1");
+    SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "60");
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
         SDL_Log("SDL initialization failed: %s", SDL_GetError());
@@ -562,6 +724,12 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
     ]];
     [state.setup didMoveToParentViewController:root];
     state.started = SDL_GetTicks();
+    OpenLoco::Platform::setUiEventPump([](void* context) {
+        OpenLoco::Ios::dispatchQueuedEvents([&](SDL_Event& event) {
+            SDL_AppEvent(context, &event);
+        });
+    },
+                                       *appstate);
     state.smoke = OpenLoco::Ios::SetupSmoke(state.started);
     if (state.smokeTest)
     {
@@ -578,13 +746,56 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
     {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_TERMINATING:
-            return SDL_APP_SUCCESS;
+            app.terminating = true;
+            OpenLoco::Platform::setUiSuspended(false);
+            if (!app.inEngineCall)
+            {
+                return SDL_APP_SUCCESS;
+            }
+            if (app.engine.running())
+            {
+                SDL_Event quit{};
+                quit.type = SDL_EVENT_QUIT;
+                OpenLoco::Input::processEvent(quit);
+            }
+            return SDL_APP_CONTINUE;
         case SDL_EVENT_WILL_ENTER_BACKGROUND:
             app.background = true;
+            OpenLoco::Platform::setUiSuspended(true);
+            if (app.engine.running())
+            {
+                releaseGamePointer(app);
+                app.engine.suspend();
+            }
             break;
         case SDL_EVENT_DID_ENTER_FOREGROUND:
             app.background = false;
+            OpenLoco::Platform::setUiSuspended(false);
+            app.engine.resume();
+            app.pendingResize = true;
             break;
+    }
+    if (app.engine.running() && !app.background)
+    {
+        if (event->type == SDL_EVENT_WINDOW_RESIZED || event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)
+        {
+            app.pendingResize = true;
+            return SDL_APP_CONTINUE;
+        }
+        SDL_Event input = *event;
+        if ((input.type == SDL_EVENT_MOUSE_BUTTON_DOWN || input.type == SDL_EVENT_MOUSE_BUTTON_UP)
+            && input.button.which == SDL_TOUCH_MOUSEID && input.button.button == SDL_BUTTON_LEFT)
+        {
+            input.button.button = input.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? app.touchButton.down(app.controls.panMode) : app.touchButton.up();
+            if (input.button.button == 0)
+            {
+                return SDL_APP_CONTINUE;
+            }
+        }
+        if (!OpenLoco::Input::processEvent(input))
+        {
+            app.stopRequested = true;
+        }
     }
     return SDL_APP_CONTINUE;
 }
@@ -592,6 +803,108 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
 SDL_AppResult SDL_AppIterate(void* appstate)
 {
     auto& app = *static_cast<AppState*>(appstate);
+    // Legacy progress/file dialogs may service UIKit while an engine call is
+    // suspended on the main thread. Events remain live; simulation must not recur.
+    if (app.inEngineCall)
+    {
+        return SDL_APP_CONTINUE;
+    }
+    if (app.terminating)
+    {
+        return SDL_APP_SUCCESS;
+    }
+    if (!app.smokeTest && !app.engine.running() && !app.startQueued)
+    {
+        app.setup.playButton.enabled = app.setup.importer.installed && !app.setup.importer.busy;
+        if (app.setup.startRequested)
+        {
+            app.setup.startRequested = NO;
+            app.startQueued = true;
+            app.setup.playButton.enabled = NO;
+            app.setup.checkButton.enabled = NO;
+            app.setup.statusLabel.text = @"Starting the game. Loading objects and scenarios…";
+            return SDL_APP_CONTINUE; // Let UIKit display the loading state first.
+        }
+    }
+    if (app.background)
+    {
+        return SDL_APP_CONTINUE;
+    }
+    if (app.startQueued)
+    {
+        app.startQueued = false;
+        try
+        {
+            EngineCall guard(app.inEngineCall);
+            SDL_DestroyRenderer(app.renderer);
+            app.renderer = nullptr;
+            app.engine.start(app.window, OpenLoco::Platform::getUserDirectory() / "Locomotion");
+            app.setup.view.hidden = YES;
+            UIViewController* parent = app.setup.parentViewController;
+            app.controls = [OpenLocoGameControls new];
+            AppState* context = &app;
+            app.controls.onAction = ^(NSString* action) {
+                gameControl(*context, action);
+            };
+            [parent addChildViewController:app.controls];
+            app.controls.view.frame = parent.view.bounds;
+            app.controls.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [parent.view addSubview:app.controls.view];
+            [app.controls didMoveToParentViewController:parent];
+            app.pendingResize = true;
+        }
+        catch (const OpenLoco::ExitRequested&)
+        {
+            restoreSetup(app, @"The game closed. Your imported files are still stored.");
+        }
+        catch (const std::exception& error)
+        {
+            SDL_Log("Engine startup failed: %s", error.what());
+            restoreSetup(app, [NSString stringWithFormat:@"The game could not start: %s", error.what()]);
+        }
+        if (!app.engine.running() && app.renderer == nullptr)
+        {
+            return SDL_APP_FAILURE;
+        }
+        return SDL_APP_CONTINUE;
+    }
+    if (app.engine.running())
+    {
+        NSString* failure = nil;
+        try
+        {
+            EngineCall guard(app.inEngineCall);
+            applyGameControls(app);
+            if (app.pendingResize)
+            {
+                app.pendingResize = false;
+                OpenLoco::Ui::triggerResize();
+            }
+            if (!app.stopRequested)
+            {
+                app.engine.tick();
+            }
+        }
+        catch (const OpenLoco::ExitRequested&)
+        {
+            app.stopRequested = true;
+        }
+        catch (const std::exception& error)
+        {
+            SDL_Log("Engine update failed: %s", error.what());
+            failure = [NSString stringWithFormat:@"The game stopped: %s", error.what()];
+            app.stopRequested = true;
+        }
+        if (app.stopRequested)
+        {
+            restoreSetup(app, failure ?: @"The game closed. Your imported files and saved games remain stored.");
+            if (app.renderer == nullptr)
+            {
+                return SDL_APP_FAILURE;
+            }
+        }
+        return SDL_APP_CONTINUE;
+    }
     // Keep the final app/dialog visible until the external checker captures it.
     // A failed JSON result still makes the external checker fail.
     if (app.smokeTest && app.smokeResultWritten && !app.layoutTest)
@@ -669,6 +982,7 @@ SDL_AppResult SDL_AppIterate(void* appstate)
 
 void SDL_AppQuit(void* appstate, SDL_AppResult)
 {
+    OpenLoco::Platform::setUiEventPump(nullptr, nullptr);
     std::unique_ptr<AppState> app(static_cast<AppState*>(appstate));
     if (app)
     {
@@ -683,6 +997,14 @@ void SDL_AppQuit(void* appstate, SDL_AppResult)
             app->smoke.fail("application-exited-before-smoke-completion");
             writeSmokeResult(*app);
         }
+        if (app->controls != nil)
+        {
+            app->controls.onAction = nil;
+            [app->controls willMoveToParentViewController:nil];
+            [app->controls.view removeFromSuperview];
+            [app->controls removeFromParentViewController];
+        }
+        app->engine.stop();
         [app->setup willMoveToParentViewController:nil];
         [app->setup.view removeFromSuperview];
         [app->setup removeFromParentViewController];

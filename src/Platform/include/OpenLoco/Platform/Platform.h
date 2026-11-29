@@ -8,6 +8,13 @@
 namespace OpenLoco::Platform
 {
     void initialise();
+#if defined(OPENLOCO_PLATFORM_IOS)
+    // Service UIKit during the engine's existing synchronous browse/progress loops.
+    // The front end guards its frame callback against reentrant simulation ticks.
+    void pumpUiEvents();
+    void setUiEventPump(void (*pump)(void*), void* context);
+    void setUiSuspended(bool suspended);
+#endif
     uint32_t getTime();
 
     fs::path getDataDirectory();

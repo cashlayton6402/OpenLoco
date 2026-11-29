@@ -56,6 +56,7 @@ namespace OpenLoco
         OPENLOCO_ENABLE_ENUM_OPERATORS(Flags);
 
         // Scene transitions
+        void resetSession();
         SceneId getCurrentScene();
         SceneId getPendingScene();
         bool isSceneTransitionPending();

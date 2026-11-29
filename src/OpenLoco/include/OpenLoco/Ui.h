@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+struct SDL_Window;
+
 namespace OpenLoco::Config
 {
     enum class ScreenMode;
@@ -96,6 +98,9 @@ namespace OpenLoco::Ui
     bool isInitialized();
 
     void createWindow(const Config::Display& cfg);
+    // Use the front end's existing window; it retains ownership of SDL lifetime.
+    void attachWindow(SDL_Window* window);
+    void detachWindow();
     void initialise();
     void initialiseCursors();
     void disposeCursors();

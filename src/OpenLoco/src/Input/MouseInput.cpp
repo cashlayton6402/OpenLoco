@@ -101,6 +101,7 @@ namespace OpenLoco::Input
     static StationId _hoveredStationId = StationId::null; // 0x00F252A4
 
     static int32_t _cursorWheel;
+    static std::queue<QueuedMouseInput> _mouseQueue;
 
     static constexpr auto kScrollWidgetTooltips = Utility::buildLookupTable<Ui::ScrollPart, StringId>({
         { Ui::ScrollPart::hscrollbarButtonLeft, StringIds::tooltip_scroll_left },
@@ -127,6 +128,9 @@ namespace OpenLoco::Input
 
         _mousePosX = 0;
         _mousePosY = 0;
+        _mouseDeltaX = _mouseDeltaY = _cursorWheel = 0;
+        _rightMouseButtonDown = false;
+        _mouseQueue = {};
 
         World::resetMapSelectionFlags();
     }
@@ -1728,9 +1732,6 @@ namespace OpenLoco::Input
     {
         _rightMouseButtonDown = status;
     }
-
-    // 0x00113E9E0
-    static std::queue<QueuedMouseInput> _mouseQueue;
 
     // 0x00406FEC
     void enqueueMouseButton(const QueuedMouseInput& input)

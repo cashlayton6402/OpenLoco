@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cstdlib>
+#include <stdexcept>
 
 using namespace OpenLoco::Gfx;
 using namespace OpenLoco::Ui;
@@ -23,6 +24,15 @@ namespace OpenLoco::Gfx
     static RenderTarget _screenRT{};
     // 0x0050B894
     static Ui::ScreenInfo _screenInfo;
+
+    static void presentationError(const char* operation)
+    {
+        Logging::error("{} failed: {}", operation, SDL_GetError());
+#if defined(OPENLOCO_PLATFORM_IOS)
+        // Unwind to setup instead of continuing with incomplete Metal buffers.
+        throw std::runtime_error(std::string(operation) + ": " + SDL_GetError());
+#endif
+    }
 
     SoftwareDrawingEngine::SoftwareDrawingEngine()
     {
@@ -69,12 +79,20 @@ namespace OpenLoco::Gfx
         {
             SDL_DestroyRenderer(_renderer);
             _renderer = nullptr;
+            delete[] _screenRT.bits;
             _screenRT.bits = nullptr;
         }
     }
 
     void SoftwareDrawingEngine::initialize(SDL_Window* window)
     {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        _renderer = SDL_CreateRenderer(window, "metal");
+        if (_renderer == nullptr)
+        {
+            throw std::runtime_error(SDL_GetError());
+        }
+#else
         _renderer = SDL_CreateRenderer(window, nullptr);
         if (_renderer == nullptr)
         {
@@ -88,6 +106,7 @@ namespace OpenLoco::Gfx
                 std::abort();
             }
         }
+#endif
 
         _window = window;
         createPalette();
@@ -122,10 +141,16 @@ namespace OpenLoco::Gfx
             _scaledScreenTexture = nullptr;
         }
 
+#if defined(OPENLOCO_PLATFORM_IOS)
+        // Metal windows need no CPU window surface/pixel format. Convert the
+        // indexed engine frame to an explicit streaming-texture format instead.
+        SDL_PixelFormat outputFormat = SDL_PIXELFORMAT_RGBA32;
+#else
         SDL_PixelFormat outputFormat = SDL_GetWindowPixelFormat(_window);
+#endif
         if (outputFormat == SDL_PIXELFORMAT_UNKNOWN)
         {
-            Logging::error("SDL_GetWindowPixelFormat failed: {}", SDL_GetError());
+            presentationError("SDL_GetWindowPixelFormat");
             return;
         }
 
@@ -133,14 +158,14 @@ namespace OpenLoco::Gfx
         _screenSurface = SDL_CreateSurface(scaledWidth, scaledHeight, SDL_PIXELFORMAT_INDEX8);
         if (_screenSurface == nullptr)
         {
-            Logging::error("SDL_CreateRGBSurface (_screenSurface) failed: {}", SDL_GetError());
+            presentationError("SDL_CreateRGBSurface (_screenSurface)");
             return;
         }
 
         _screenRGBASurface = SDL_CreateSurface(scaledWidth, scaledHeight, outputFormat);
         if (_screenRGBASurface == nullptr)
         {
-            Logging::error("SDL_CreateRGBSurface (_screenRGBASurface) failed: {}", SDL_GetError());
+            presentationError("SDL_CreateRGBSurface (_screenRGBASurface)");
             return;
         }
 
@@ -156,7 +181,7 @@ namespace OpenLoco::Gfx
         _screenTexture = SDL_CreateTexture(_renderer, outputFormat, SDL_TEXTUREACCESS_STREAMING, scaledWidth, scaledHeight);
         if (_screenTexture == nullptr)
         {
-            Logging::error("SDL_CreateTexture (_screenTexture) failed: {}", SDL_GetError());
+            presentationError("SDL_CreateTexture (_screenTexture)");
             return;
         }
 
@@ -173,7 +198,7 @@ namespace OpenLoco::Gfx
             _scaledScreenTexture = SDL_CreateTexture(_renderer, outputFormat, SDL_TEXTUREACCESS_TARGET, width * scale, height * scale);
             if (_scaledScreenTexture == nullptr)
             {
-                Logging::error("SDL_CreateTexture (_scaledScreenTexture) failed: {}", SDL_GetError());
+                presentationError("SDL_CreateTexture (_scaledScreenTexture)");
                 return;
             }
 
@@ -189,6 +214,7 @@ namespace OpenLoco::Gfx
         if (rt.bits != nullptr)
         {
             delete[] rt.bits;
+            rt.bits = nullptr;
         }
         rt.bits = new uint8_t[pitch * scaledHeight];
         rt.width = scaledWidth;
@@ -238,7 +264,7 @@ namespace OpenLoco::Gfx
         _palette = SDL_CreatePalette(256);
         if (_palette == nullptr)
         {
-            Logging::error("SDL_CreatePalette failed: {}", SDL_GetError());
+            presentationError("SDL_CreatePalette");
             return;
         }
     }

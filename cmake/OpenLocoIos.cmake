@@ -1,5 +1,5 @@
-# The first iOS target is an asset-free setup shell, linked against the full core.
-# Original-data import uses a private copy; gameplay startup remains a later stage.
+# iOS setup imports a private copy, then starts the shared title/gameplay engine.
+# Original game assets are never bundled with the app.
 set(OPENLOCO_IOS_BUNDLE_ID "io.openloco.ios.development" CACHE STRING "Unsigned iOS bundle identifier")
 set(OPENLOCO_IOS_BUILD_NUMBER "1" CACHE STRING "Numeric iOS build number")
 

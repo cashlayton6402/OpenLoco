@@ -1,0 +1,196 @@
+#include "EngineSession.h"
+#include "IosEventBridge.h"
+#include <OpenLoco/Config.h>
+#include <OpenLoco/Entities/EntityManager.h>
+#include <OpenLoco/GameCommands/Vehicles/CreateVehicle.h>
+#include <OpenLoco/Graphics/Gfx.h>
+#include <OpenLoco/Graphics/RenderTarget.h>
+#include <OpenLoco/Graphics/SoftwareDrawingEngine.h>
+#include <OpenLoco/Input.h>
+#include <OpenLoco/Objects/ObjectManager.h>
+#include <OpenLoco/Objects/VehicleObject.h>
+#include <OpenLoco/Platform/Platform.h>
+#include <OpenLoco/S5/S5.h>
+#include <OpenLoco/Scenario/Scenario.h>
+#include <OpenLoco/Scenario/ScenarioManager.h>
+#include <OpenLoco/SceneManager.h>
+#include <OpenLoco/Ui/Window.h>
+#include <OpenLoco/Ui/WindowManager.h>
+#include <OpenLoco/Vehicles/VehicleHead.h>
+#include <OpenLoco/World/CompanyManager.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <cstdlib>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+
+static void require(bool condition, const char* message)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+static void frames(OpenLoco::App::EngineSession& engine, int count)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        SDL_PumpEvents();
+        OpenLoco::Ios::dispatchQueuedEvents([](SDL_Event& event) {
+            require(OpenLoco::Input::processEvent(event), "Deliver callback events");
+        });
+        require(engine.tick(), "Engine session ended");
+        SDL_Delay(26);
+    }
+}
+
+static void screenshot(const fs::path& output)
+{
+    const auto& image = OpenLoco::Gfx::getDrawingEngine().getScreenRT();
+    SDL_Surface* indexed = SDL_CreateSurfaceFrom(image.width, image.height, SDL_PIXELFORMAT_INDEX8, image.bits, image.width + image.pitch);
+    require(indexed != nullptr, "Read real engine frame");
+    require(SDL_SetSurfacePalette(indexed, OpenLoco::Gfx::getDrawingEngine().getPalette()), "Apply engine palette");
+    require(SDL_SavePNG(indexed, output.string().c_str()), "Save engine frame evidence");
+    SDL_DestroySurface(indexed);
+}
+
+int main(int argc, char** argv)
+{
+    if (argc != 3)
+    {
+        return 2;
+    }
+    require(_putenv_s("OPENLOCO_ENGINE_PROBE_USER_DIR", argv[1]) == 0, "Set isolated probe storage");
+    SDL_SetMainReady();
+    if (!SDL_Init(SDL_INIT_VIDEO))
+    {
+        return 3;
+    }
+    SDL_Window* window = SDL_CreateWindow("OpenLoco engine probe", 1024, 768, SDL_WINDOW_HIDDEN);
+    OpenLoco::App::EngineSession engine;
+    try
+    {
+        OpenLoco::Platform::initialise();
+        for (const auto type : { SDL_EVENT_LOW_MEMORY, SDL_EVENT_WILL_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_FOREGROUND, SDL_EVENT_USER })
+        {
+            SDL_Event event{};
+            event.type = type;
+            require(SDL_PushEvent(&event), "Queue event bridge fixture");
+        }
+        unsigned lifecycle = 0, ordinary = 0;
+        OpenLoco::Ios::dispatchQueuedEvents([&](SDL_Event& event) {
+            lifecycle += event.type == SDL_EVENT_LOW_MEMORY || event.type == SDL_EVENT_WILL_ENTER_BACKGROUND || event.type == SDL_EVENT_DID_ENTER_FOREGROUND;
+            ordinary += event.type == SDL_EVENT_USER;
+        });
+        require(lifecycle == 0 && ordinary == 1, "Drain ordinary input without duplicating immediate lifecycle events");
+        std::cout << "PASS modal event bridge lifecycle filtering\n";
+        const auto installation = fs::u8path(argv[2]);
+        engine.start(window, installation);
+        frames(engine, 4);
+        require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Reach the real title scene");
+        const auto& image = OpenLoco::Gfx::getDrawingEngine().getScreenRT();
+        std::set<uint8_t> colours;
+        for (int y = 0; y < image.height; ++y)
+        {
+            for (int x = 0; x < image.width; ++x)
+            {
+                colours.insert(image.bits[y * (image.width + image.pitch) + x]);
+            }
+        }
+        require(colours.size() > 8, "Title frame contains actual rendered graphics");
+        std::cout << "PASS title rendering, palette colours=" << colours.size() << '\n';
+        screenshot(fs::u8path(argv[1]) / "title.png");
+        auto* menu = OpenLoco::Ui::WindowManager::find(OpenLoco::Ui::WindowType::titleMenu);
+        require(menu != nullptr, "Find title menu");
+        for (const auto type : { SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP })
+        {
+            SDL_Event event{};
+            event.type = type;
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.x = menu->x + 37;
+            event.button.y = menu->y + 37;
+            require(SDL_PushEvent(&event), "Queue title button contact for the dialog bridge");
+            frames(engine, 2);
+        }
+        require(OpenLoco::Ui::WindowManager::find(OpenLoco::Ui::WindowType::scenarioSelect) != nullptr, "Open scenario selection through callback input");
+        screenshot(fs::u8path(argv[1]) / "scenarios.png");
+        std::cout << "PASS scenario selection through callback input\n";
+        require(OpenLoco::Scenario::loadAndStart(installation / "Scenarios" / "Boulder Breakers.SC5"), "Load a real scenario");
+        frames(engine, 8);
+        require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::gameplay, "Enter gameplay scene");
+        const auto before = OpenLoco::ScenarioManager::getScenarioTicks();
+        frames(engine, 80);
+        require(OpenLoco::ScenarioManager::getScenarioTicks() > before, "Advance the actual world simulation");
+        std::cout << "PASS real scenario gameplay, simulation ticks=" << OpenLoco::ScenarioManager::getScenarioTicks() << '\n';
+        screenshot(fs::u8path(argv[1]) / "gameplay.png");
+        OpenLoco::GameCommands::setUpdatingCompanyId(OpenLoco::CompanyManager::getControllingId());
+        auto purchased = OpenLoco::EntityId::null;
+        for (uint16_t index = 0; index < OpenLoco::ObjectManager::getMaxObjects(OpenLoco::ObjectType::vehicle); ++index)
+        {
+            if (OpenLoco::ObjectManager::get<OpenLoco::VehicleObject>(index) == nullptr)
+            {
+                continue;
+            }
+            OpenLoco::GameCommands::VehicleCreateArgs args{};
+            args.vehicleId = OpenLoco::EntityId::null;
+            args.vehicleType = index;
+            if (OpenLoco::GameCommands::doCommand(args, OpenLoco::GameCommands::Flags::noErrorWindow) == OpenLoco::GameCommands::kFailure)
+            {
+                continue;
+            }
+            require(OpenLoco::GameCommands::doCommand(args, OpenLoco::GameCommands::Flags::apply) != OpenLoco::GameCommands::kFailure, "Purchase an available vehicle");
+            purchased = OpenLoco::GameCommands::getLegacyReturnState().lastCreatedVehicleId;
+            break;
+        }
+        require(purchased != OpenLoco::EntityId::null && OpenLoco::EntityManager::get<OpenLoco::Vehicles::VehicleHead>(purchased) != nullptr, "Create an actual playable vehicle");
+        std::cout << "PASS vehicle purchase through gameplay command\n";
+        const auto suspendedTicks = OpenLoco::ScenarioManager::getScenarioTicks();
+        engine.suspend();
+        SDL_Delay(600);
+        engine.resume();
+        engine.tick();
+        require(OpenLoco::ScenarioManager::getScenarioTicks() == suspendedTicks, "Resume without background catch-up");
+        require(SDL_SetWindowSize(window, 768, 1024), "Resize attached game window");
+        frames(engine, 4);
+        const auto& resized = OpenLoco::Gfx::getDrawingEngine().getScreenRT();
+        require(resized.width == 768 && resized.height == 1024, "Follow portrait window dimensions");
+        require(SDL_SetWindowSize(window, 1024, 768), "Restore landscape game window");
+        frames(engine, 4);
+        std::cout << "PASS resume clock and attached-window resizing\n";
+        const auto savedTicks = OpenLoco::ScenarioManager::getScenarioTicks();
+        const auto save = fs::u8path(argv[1]) / "probe-game.SV5";
+        require(OpenLoco::S5::exportGameStateToFile(save, OpenLoco::S5::SaveFlags::none), "Save gameplay in isolated storage");
+        frames(engine, 24);
+        OpenLoco::SceneManager::setPauseFlag(OpenLoco::PauseFlags::player);
+        OpenLoco::SceneManager::requestSceneLoad(OpenLoco::SceneManager::SceneId::gameplay, save, OpenLoco::S5::LoadFlags::none);
+        frames(engine, 4);
+        require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::gameplay, "Reload saved game");
+        require(OpenLoco::ScenarioManager::getScenarioTicks() == savedTicks, "Restore saved simulation time while paused");
+        require(OpenLoco::EntityManager::get<OpenLoco::Vehicles::VehicleHead>(purchased) != nullptr, "Restore purchased vehicle from save");
+        OpenLoco::SceneManager::unsetPauseFlag(OpenLoco::PauseFlags::player);
+        std::cout << "PASS save and reload through the core engine\n";
+        // Windows retains its process-wide single-instance mutex. iPadOS has no
+        // such lock; permit this diagnostic process to start a second session.
+        OpenLoco::Config::get().allowMultipleInstances = true;
+        OpenLoco::Config::write();
+        engine.stop();
+        engine.start(window, installation);
+        frames(engine, 4);
+        require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Restart engine after shutdown");
+        std::cout << "PASS callback session restart\n";
+        std::cout << "PASS COMPLETE engine integration probe\n";
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "FAIL " << error.what() << '\n';
+        engine.stop();
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+    engine.stop();
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+}

@@ -1,11 +1,49 @@
 #include "Platform.h"
+#import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_log.h>
 #include <chrono>
 #include <cstdlib>
 
 namespace OpenLoco::Platform
 {
+    static bool _uiSuspended = false;
+    static void (*_eventPump)(void*) = nullptr;
+    static void* _eventContext = nullptr;
+
+    void setUiEventPump(void (*pump)(void*), void* context)
+    {
+        _eventPump = pump;
+        _eventContext = context;
+    }
+
+    void setUiSuspended(bool suspended)
+    {
+        _uiSuspended = suspended;
+    }
+
+    void pumpUiEvents()
+    {
+        @autoreleasepool
+        {
+            do
+            {
+                // SDL pumps both default and UIKit tracking modes, updates its
+                // mouse cache and dispatches immediate lifecycle notifications.
+                SDL_PumpEvents();
+                if (_eventPump != nullptr)
+                {
+                    _eventPump(_eventContext);
+                }
+                if (_uiSuspended)
+                {
+                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+                }
+            } while (_uiSuspended);
+        }
+    }
+
     void initialise()
     {
         fs::create_directories(getUserDirectory());

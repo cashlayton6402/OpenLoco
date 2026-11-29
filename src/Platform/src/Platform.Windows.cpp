@@ -49,6 +49,14 @@ namespace OpenLoco::Platform
 
     fs::path getUserDirectory()
     {
+#if defined(OPENLOCO_RUNTIME_PROBE_STORAGE)
+        // Opt-in engine integration probe only; normal builds keep their paths.
+        auto probeDirectory = getEnvironmentVariable("OPENLOCO_ENGINE_PROBE_USER_DIR");
+        if (!probeDirectory.empty())
+        {
+            return fs::u8path(probeDirectory);
+        }
+#endif
         auto result = fs::path{};
         wchar_t path[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA | CSIDL_FLAG_CREATE, nullptr, 0, path)))

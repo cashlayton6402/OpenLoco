@@ -29,8 +29,8 @@ namespace
 @property (nonatomic, strong) UIButton* button;
 @property (nonatomic, strong) UIButton* cancel;
 @property (nonatomic, strong) dispatch_queue_t queue;
-@property (nonatomic) BOOL busy;
-@property (nonatomic) BOOL installed;
+@property (nonatomic, readwrite) BOOL busy;
+@property (nonatomic, readwrite) BOOL installed;
 @property (nonatomic) UIBackgroundTaskIdentifier backgroundTask;
 @property (nonatomic, strong) NSFileCoordinator* coordinator;
 @end
@@ -65,7 +65,7 @@ namespace
             try
             {
                 installed = Data::recover(OpenLoco::Platform::getUserDirectory());
-                message = installed ? @"Game data is stored on this iPad. Gameplay will be available in a later build." : @"Choose your own Locomotion installation folder in Files. It must contain Data, ObjData and Scenarios.";
+                message = installed ? @"Game data is stored on this iPad. Tap Play game to begin." : @"Choose your own Locomotion installation folder in Files. It must contain Data, ObjData and Scenarios.";
             }
             catch (const std::exception& error)
             {
@@ -204,7 +204,7 @@ namespace
                                                          }
                                                      });
                                                      installed = YES;
-                                                     message = [NSString stringWithFormat:@"Imported %lu objects and %lu scenarios. Game data is stored on this iPad. Gameplay will be available in a later build.", static_cast<unsigned long>(result.objects), static_cast<unsigned long>(result.scenarios)];
+                                                     message = [NSString stringWithFormat:@"Imported %lu objects and %lu scenarios. Game data is stored on this iPad. Tap Play game to begin.", static_cast<unsigned long>(result.objects), static_cast<unsigned long>(result.scenarios)];
                                                  }
                                                  catch (const std::exception& error)
                                                  {

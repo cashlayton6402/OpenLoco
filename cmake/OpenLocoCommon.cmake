@@ -81,6 +81,10 @@ target_link_options(OpenLocoCommonInterface INTERFACE
 )
 
 target_compile_features(OpenLocoCommonInterface INTERFACE cxx_std_${CMAKE_CXX_STANDARD})
+
+if(OPENLOCO_IOS)
+    target_compile_definitions(OpenLocoCommonInterface INTERFACE OPENLOCO_PLATFORM_IOS=1)
+endif()
 target_compile_definitions(OpenLocoCommonInterface INTERFACE 
     $<$<CONFIG:Debug>:DEBUG=1>
     $<$<NOT:$<CONFIG:Debug>>:DEBUG=0>

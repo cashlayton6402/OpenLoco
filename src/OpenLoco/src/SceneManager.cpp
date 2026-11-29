@@ -31,6 +31,17 @@ namespace OpenLoco::SceneManager
 
     static std::optional<SceneLoad> _pendingLoad;
 
+    void resetSession()
+    {
+        _currentScene = SceneId::boot;
+        _pendingScene.reset();
+        _pendingLoad.reset();
+        _sceneAge = 0;
+        _sceneFlags = Flags::none;
+        _pausedState = PauseFlags::none;
+        _gameSpeed = GameSpeed::Normal;
+    }
+
     static constexpr const char* sceneName(SceneId scene)
     {
         switch (scene)

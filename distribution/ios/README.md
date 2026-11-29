@@ -1,8 +1,8 @@
-# Unsigned iPad feasibility target (M0–M3)
+# Unsigned iPad target: import and gameplay
 
-This target builds the native engine and an asset-free iOS setup shell with
-local import of the user's original Locomotion data. It does not start gameplay
-or provide finished touch controls.
+This target builds native setup, local import of the user's original Locomotion
+data, and a **Play game** path into the shared title/scenario/gameplay engine.
+Basic touch controls are included; touch polishing remains future work.
 No signing credentials, Apple membership, paid service or game data is needed
 for compilation and simulator testing. Unsigned device bundles cannot launch
 on a stock iPad.
@@ -28,8 +28,8 @@ the 16-byte header's presence and Sawyer chunk encoding/length; scenario checks
 cover the first chunk and whole-file checksum. These are structural import
 checks, not complete sprite/audio decompression, object checksum verification,
 scenario decoding or proof that every scenario's dependencies are installed.
-Complete engine compatibility still needs a later gameplay startup test with
-the user's legally obtained files.
+Complete engine compatibility needs a gameplay startup test with the user's
+legally obtained files; structural acceptance alone does not establish it.
 
 Copying and checking run off the main thread with progress and **Cancel import**.
 Every destination file is compared byte-for-byte with its source before a
@@ -55,9 +55,10 @@ claim of power-loss durability or a substitute for keeping the original files.
 Cancelling after the final commit can still report a successful import.
 
 After success the setup screen confirms that data is stored. **Replace game
-data…** asks before choosing a replacement. This version still does not start
-the game. The already sideloaded setup prototype will retain its old placeholder
-until a newly built version is installed. App deletion removes the private copy;
+data…** asks before choosing a replacement. **Play game** becomes available when
+the private import has been checked and no import is running. An older sideloaded
+prototype keeps its old behavior until a newly built version is installed.
+App deletion removes the private copy;
 update retention also depends on installing over the same signed app identity.
 
 Portable importer fixtures contain synthetic envelopes only. They exercise
@@ -66,6 +67,65 @@ and recovery. Native Files-provider behavior, real original assets, actual disk
 exhaustion and relaunch/update behavior on iPad must still be verified after an
 approved Apple build. Case-collision and symlink fixtures run only when the host
 filesystem permits them.
+
+## Start and play
+
+Tap **Play game**, then the first globe (**New game**) on the title screen.
+Choose a scenario and start it. The existing engine provides the world
+simulation, construction, vehicles, orders, economy and save/load screens.
+The frontend supplies SDL callback events to that engine and presents its
+palette framebuffer through Metal in the existing iOS window. Window points
+are used consistently for rendering and pointer coordinates on Retina displays.
+
+Tap/drag sends left mouse input. Expand the movable **Controls** handle for:
+
+- **Mode: pan / right-click**: a contact sends right mouse input; drag to pan
+  the map, or tap to perform the game's right-click action. Toggle back for
+  selecting, building and placing vehicles.
+- **Cancel / Escape**, **Zoom in**, **Zoom out**, **Show / hide keyboard** and
+  **Pause / resume**. Drag the handle to uncover game buttons, or collapse it.
+
+Use the keyboard for owner/company names and save filenames. Save through the
+game's menu and use its Load game screen to reopen saves. Saves and configuration
+live in the app's private Application Support/OpenLoco directory, separately
+from the imported installation. Original object packing into saves is disabled
+by default. Native Files export of saves is not implemented. Keep an independent
+copy of important data; uninstalling the app removes its private files.
+
+The app pauses audio and releases held pointer input on backgrounding; the
+simulation clock resets on resume rather than catching up time spent suspended.
+Legacy game progress/save dialogs service the UIKit run loop while recursive
+engine updates are blocked. Exiting the engine returns to setup. Startup or
+update exceptions also return to setup with an error. Rotation/resizing is
+applied at an engine callback boundary; a blocking game dialog can defer it
+until that dialog closes.
+
+This is an initial gameplay slice, with the existing desktop-sized game UI.
+There is no pinch gesture, redesigned toolbar, multiplayer support or completed
+touch usability pass. Do not infer physical-device gameplay, Metal correctness,
+audio, keyboard or background/modal behavior from a Windows test.
+
+### Local engine integration check (Windows)
+
+An opt-in `OPENLOCO_BUILD_ENGINE_PROBE=ON` CMake build adds `EngineSessionProbe`.
+Build that target and `App` so its language/object resources are copied beside
+the executable. Run it with two arguments: a disposable private user directory
+and your legally obtained Locomotion installation. Set `SDL_VIDEODRIVER=dummy`
+and `ALSOFT_DRIVERS=null` for headless, silent verification. Require both exit
+status zero and the final `PASS COMPLETE engine integration probe` line.
+
+The probe exercises shared startup, title rendering, callback input opening
+scenario selection, Boulder Breakers gameplay, world ticks, vehicle purchase,
+save/reload and session restart. Its screenshots and saves remain local and
+must not be uploaded as CI artifacts or included in source review packages.
+Only this opt-in diagnostic build recognizes `OPENLOCO_ENGINE_PROBE_USER_DIR`
+on Windows; normal builds use their existing user-directory behavior. Configure
+the option off again for a production desktop build.
+
+Asset-free `--smoke-test` and `--layout-test` deliberately retain the deterministic
+setup/dialog fixture and hide Play. Those checks do **not** test engine startup
+or gameplay. Apple compilation and physical iPad gameplay must be validated
+separately before treating this slice as device-tested.
 
 ## Build on an Intel or Apple Silicon Mac
 
@@ -128,7 +188,8 @@ The scene manifest uses SDL3's built-in scene delegate. Setup supports all four
 iPad orientations in both the plist and SDL hint, and uses a resizable SDL window.
 It follows the device without requesting a forced scene orientation. Setup view
 edges follow the root; content scrolls within the safe area when space is small.
-This adaptive setup policy is separate from future gameplay orientation.
+Gameplay follows the same adaptive window; its engine framebuffer is resized
+at a callback boundary and the movable native controls stay within the safe area.
 See [Apple's resizing guidance](https://developer.apple.com/documentation/technotes/tn3192-migrating-your-app-from-the-deprecated-uirequiresfullscreen-key).
 Normal setup can resize in a smaller window; the canonical simulator smoke
 capture deliberately requires a full-display window to detect letterboxing.

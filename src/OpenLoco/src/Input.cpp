@@ -6,6 +6,7 @@
 #include "Ui.h"
 #include "Ui/ScrollView.h"
 #include "Ui/Window.h"
+#include <OpenLoco/Platform/Platform.h>
 #include <SDL3/SDL.h>
 #include <map>
 
@@ -24,6 +25,10 @@ namespace OpenLoco::Input
     {
         _flags = Flags::none;
         _state = State::reset;
+        _exitRequested = false;
+        _cursorDragState = 0;
+        _cursorDragRelative = false;
+        _cursorDragRemainderX = _cursorDragRemainderY = 0;
     }
 
     bool hasFlag(Flags value)
@@ -85,7 +90,9 @@ namespace OpenLoco::Input
                 Ui::setRelativeMouseMode(false);
                 _cursorDragRelative = false;
             }
+#if !defined(OPENLOCO_PLATFORM_IOS)
             Ui::setCursorPos(_cursorDragStart.x, _cursorDragStart.y);
+#endif
             Ui::showCursor();
         }
     }
@@ -105,7 +112,13 @@ namespace OpenLoco::Input
             deltaX = static_cast<float>(current.x - _cursorDragStart.x);
             deltaY = static_cast<float>(current.y - _cursorDragStart.y);
 
+#if defined(OPENLOCO_PLATFORM_IOS)
+            // Touch cannot warp: consume displacement once, rather than repeatedly
+            // accumulating distance from the original contact on every frame.
+            _cursorDragStart = current;
+#else
             Ui::setCursorPos(_cursorDragStart.x, _cursorDragStart.y);
+#endif
         }
 
         const auto scale = Config::get().scaleFactor;
@@ -123,6 +136,10 @@ namespace OpenLoco::Input
     // 0x004072EC
     bool processMessagesMini()
     {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        Platform::pumpUiEvents();
+        return !_exitRequested;
+#else
         SDL_Event e;
         while (SDL_PollEvent(&e))
         {
@@ -141,116 +158,128 @@ namespace OpenLoco::Input
             }
         }
         return false;
+#endif
     }
 
-    // 0x0040726D
-    bool processMessages()
+    bool processEvent(const SDL_Event& e)
     {
-        // The game has more than one loop for processing messages, if the secondary loop receives
-        // SDL_QUIT then the message would be lost for the primary loop so we have to keep track of it.
         if (_exitRequested)
         {
             return false;
         }
-
-        SDL_Event e;
-        while (SDL_PollEvent(&e))
+        switch (e.type)
         {
-            switch (e.type)
+            case SDL_EVENT_QUIT:
+                _exitRequested = true;
+                return false;
+
+            case SDL_EVENT_WINDOW_MOVED:
+                Ui::windowPositionChanged(e.window.data1, e.window.data2);
+                break;
+            case SDL_EVENT_WINDOW_RESIZED:
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                Ui::triggerResize();
+                break;
+
+            case SDL_EVENT_MOUSE_MOTION:
             {
-                case SDL_EVENT_QUIT:
-                    _exitRequested = true;
-                    return false;
-
-                case SDL_EVENT_WINDOW_MOVED:
-                    Ui::windowPositionChanged(e.window.data1, e.window.data2);
-                    break;
-                case SDL_EVENT_WINDOW_RESIZED:
-                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-                case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-                    Ui::triggerResize();
-                    break;
-
-                case SDL_EVENT_MOUSE_MOTION:
+                auto scaleFactor = Config::get().scaleFactor;
+                auto x = static_cast<int32_t>(e.motion.x / scaleFactor);
+                auto y = static_cast<int32_t>(e.motion.y / scaleFactor);
+                auto xrel = static_cast<int32_t>(e.motion.xrel / scaleFactor);
+                auto yrel = static_cast<int32_t>(e.motion.yrel / scaleFactor);
+                moveMouse(x, y, xrel, yrel);
+                break;
+            }
+            case SDL_EVENT_MOUSE_WHEEL:
+                mouseWheel(e.wheel.y);
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            {
+                auto scaleFactor = Config::get().scaleFactor;
+                const auto x = static_cast<int32_t>(e.button.x / scaleFactor);
+                const auto y = static_cast<int32_t>(e.button.y / scaleFactor);
+                setPendingMouseInputUpdate();
+                switch (e.button.button)
                 {
-                    auto scaleFactor = Config::get().scaleFactor;
-                    auto x = static_cast<int32_t>(e.motion.x / scaleFactor);
-                    auto y = static_cast<int32_t>(e.motion.y / scaleFactor);
-                    auto xrel = static_cast<int32_t>(e.motion.xrel / scaleFactor);
-                    auto yrel = static_cast<int32_t>(e.motion.yrel / scaleFactor);
-                    moveMouse(x, y, xrel, yrel);
-                    break;
+                    case SDL_BUTTON_LEFT:
+                        enqueueMouseButton({ { x, y }, 1 });
+                        break;
+                    case SDL_BUTTON_RIGHT:
+                        enqueueMouseButton({ { x, y }, 2 });
+                        setRightMouseButtonDown(true);
+                        break;
                 }
-                case SDL_EVENT_MOUSE_WHEEL:
-                    mouseWheel(e.wheel.y);
-                    break;
-                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                break;
+            }
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+            {
+                auto scaleFactor = Config::get().scaleFactor;
+                const auto x = static_cast<int32_t>(e.button.x / scaleFactor);
+                const auto y = static_cast<int32_t>(e.button.y / scaleFactor);
+                setPendingMouseInputUpdate();
+                switch (e.button.button)
                 {
-                    auto scaleFactor = Config::get().scaleFactor;
-                    const auto x = static_cast<int32_t>(e.button.x / scaleFactor);
-                    const auto y = static_cast<int32_t>(e.button.y / scaleFactor);
-                    setPendingMouseInputUpdate();
-                    switch (e.button.button)
-                    {
-                        case SDL_BUTTON_LEFT:
-                            enqueueMouseButton({ { x, y }, 1 });
-                            break;
-                        case SDL_BUTTON_RIGHT:
-                            enqueueMouseButton({ { x, y }, 2 });
-                            setRightMouseButtonDown(true);
-                            break;
-                    }
-                    break;
+                    case SDL_BUTTON_LEFT:
+                        enqueueMouseButton({ { x, y }, 3 });
+                        break;
+                    case SDL_BUTTON_RIGHT:
+                        enqueueMouseButton({ { x, y }, 4 });
+                        setRightMouseButtonDown(false);
+                        break;
                 }
-                case SDL_EVENT_MOUSE_BUTTON_UP:
-                {
-                    auto scaleFactor = Config::get().scaleFactor;
-                    const auto x = static_cast<int32_t>(e.button.x / scaleFactor);
-                    const auto y = static_cast<int32_t>(e.button.y / scaleFactor);
-                    setPendingMouseInputUpdate();
-                    switch (e.button.button)
-                    {
-                        case SDL_BUTTON_LEFT:
-                            enqueueMouseButton({ { x, y }, 3 });
-                            break;
-                        case SDL_BUTTON_RIGHT:
-                            enqueueMouseButton({ { x, y }, 4 });
-                            setRightMouseButtonDown(false);
-                            break;
-                    }
-                    break;
-                }
-                case SDL_EVENT_KEY_DOWN:
-                {
-                    auto keycode = e.key.key;
+                break;
+            }
+            case SDL_EVENT_KEY_DOWN:
+            {
+                auto keycode = e.key.key;
 
 #if !(defined(__APPLE__) && defined(__MACH__))
-                    // Toggle fullscreen when ALT+RETURN is pressed
-                    if (keycode == SDLK_RETURN)
+                // Toggle fullscreen when ALT+RETURN is pressed
+                if (keycode == SDLK_RETURN)
+                {
+                    if ((e.key.mod & SDL_KMOD_LALT) || (e.key.mod & SDL_KMOD_RALT))
                     {
-                        if ((e.key.mod & SDL_KMOD_LALT) || (e.key.mod & SDL_KMOD_RALT))
-                        {
-                            Ui::toggleFullscreenDesktop();
-                        }
+                        Ui::toggleFullscreenDesktop();
                     }
+                }
 #endif
 
-                    handleKeyInput(keycode);
-                    break;
-                }
-                case SDL_EVENT_KEY_UP:
-                    break;
-                case SDL_EVENT_TEXT_INPUT:
-                    enqueueText(e.text.text);
-                    break;
-
-                case SDL_EVENT_DROP_FILE:
-                    Game::onDropFile(e.drop.data);
-                    break;
+                handleKeyInput(keycode);
+                break;
             }
+            case SDL_EVENT_KEY_UP:
+                break;
+            case SDL_EVENT_TEXT_INPUT:
+                enqueueText(e.text.text);
+                break;
+
+            case SDL_EVENT_DROP_FILE:
+                Game::onDropFile(e.drop.data);
+                break;
         }
 
+        return !_exitRequested;
+    }
+
+    // 0x0040726D: desktop polling stays intact; UIKit delivers the same events
+    // through processEvent and pumps its run loop only for legacy modal prompts.
+    bool processMessages()
+    {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        Platform::pumpUiEvents();
+#else
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+        {
+            if (!processEvent(event))
+            {
+                return false;
+            }
+        }
+#endif
         readKeyboardState();
-        return true;
+        return !_exitRequested;
     }
 }

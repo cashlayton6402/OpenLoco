@@ -99,6 +99,11 @@ namespace OpenLoco
     // 0x004BE65E
     [[noreturn]] void exitCleanly()
     {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        // UIKit owns process lifetime. Unwind to the callback front end, which
+        // closes this engine session and restores setup without terminating iPadOS.
+        throw ExitRequested{};
+#else
         Audio::close();
         Audio::disposeDSound();
         Ui::disposeCursors();
@@ -120,6 +125,7 @@ namespace OpenLoco
 
         // SDL_Quit();
         exit(0);
+#endif
     }
 
     // 0x00441400
@@ -325,6 +331,17 @@ namespace OpenLoco
     constexpr auto kMaxUpdateTime = static_cast<double>(Engine::MaxTimeDeltaMs) / 1000.0;
     constexpr auto kUpdateTime = static_cast<double>(Engine::UpdateRateInMs) / 1000.0;
     constexpr auto kTimeScale = 1.0;
+
+    void resetUpdateClock()
+    {
+        _accumulator = _gameAccumulator = 0.0;
+        _lastUpdate = _lastInputUpdate = Clock::now();
+        _pendingInputTime = _pendingInputTicks = 0;
+        _inputTimeDelta = 0;
+        _inputTickDelta = 0;
+        _inputFrameTime = 0;
+        _last_tick_time = Platform::getTime();
+    }
 
     void update()
     {

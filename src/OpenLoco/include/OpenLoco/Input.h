@@ -5,8 +5,12 @@
 #include <OpenLoco/Core/EnumFlags.hpp>
 #include <OpenLoco/Engine/Ui/Point.hpp>
 
+union SDL_Event;
+
 namespace OpenLoco::Input
 {
+    // Shared by desktop polling and UIKit/SDL callback delivery.
+    bool processEvent(const SDL_Event& event);
     enum class MouseButton : uint16_t
     {
         released = 0,

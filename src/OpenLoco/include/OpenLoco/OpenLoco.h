@@ -22,6 +22,11 @@ namespace OpenLoco
     void simulateGame(const fs::path& path, int32_t ticks);
 
     void initialise();
+    // Discard elapsed background/loading time instead of simulating a catch-up burst.
+    void resetUpdateClock();
+    struct ExitRequested
+    {
+    };
     void update();
     uint16_t getTimeSinceLastTick();
     uint16_t getInputTimeDelta();

@@ -73,6 +73,7 @@ namespace OpenLoco::Ui
     static std::vector<Resolution> _fsResolutions;
 
     static SDL_Window* _window;
+    static bool _logicalWindowCoordinates = false;
     static std::array<SDL_Cursor*, kNumCursors> _cursors;
     static CursorId _currentCursor = CursorId::pointer;
 
@@ -228,6 +229,31 @@ namespace OpenLoco::Ui
     }
 
     // 0x00405409
+    void attachWindow(SDL_Window* window)
+    {
+        if (window == nullptr)
+        {
+            throw Exception::RuntimeError("Cannot attach an empty game window.");
+        }
+        _window = window;
+        _logicalWindowCoordinates = true;
+        int width = 0, height = 0;
+        if (!SDL_GetWindowSize(window, &width, &height) || width <= 0 || height <= 0)
+        {
+            throw Exception::RuntimeError("Cannot read game window dimensions.");
+        }
+        auto& engine = Gfx::getDrawingEngine();
+        engine.initialize(window);
+        engine.setVSync(Config::get().display.vsync);
+        engine.resize(width, height);
+    }
+
+    void detachWindow()
+    {
+        _window = nullptr;
+        _logicalWindowCoordinates = false;
+    }
+
     void createWindow(const Config::Display& cfg)
     {
         if (!SDL_Init(SDL_INIT_VIDEO))
@@ -338,6 +364,10 @@ namespace OpenLoco::Ui
     // 0x00452001
     void initialiseCursors()
     {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        // iPadOS owns the system pointer; custom desktop cursors are unavailable.
+        return;
+#endif
         loadSystemCursor(CursorId::pointer, SDL_SYSTEM_CURSOR_DEFAULT);
         loadCursor(CursorId::blank, Cursor::blank);
         loadCursor(CursorId::upArrow, Cursor::upArrow);
@@ -398,6 +428,10 @@ namespace OpenLoco::Ui
     // edx: cusor_id
     void setCursor(CursorId id)
     {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        _currentCursor = id;
+        return;
+#endif
         if (SDL_SetCursor(_cursors[enumValue(id)]))
         {
             _currentCursor = id;
@@ -458,7 +492,12 @@ namespace OpenLoco::Ui
 
     bool setRelativeMouseMode(bool enabled)
     {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        (void)enabled;
+        return false;
+#else
         return SDL_SetWindowRelativeMouseMode(_window, enabled);
+#endif
     }
 
     // 0x004524C1
@@ -483,7 +522,7 @@ namespace OpenLoco::Ui
     {
         int32_t pixelWidth = width;
         int32_t pixelHeight = height;
-        if (!SDL_GetWindowSizeInPixels(_window, &pixelWidth, &pixelHeight))
+        if (_logicalWindowCoordinates || !SDL_GetWindowSizeInPixels(_window, &pixelWidth, &pixelHeight))
         {
             pixelWidth = width;
             pixelHeight = height;

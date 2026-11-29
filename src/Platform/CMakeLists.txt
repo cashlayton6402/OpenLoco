@@ -33,7 +33,7 @@ set(public_link_libraries
 )
 
 if (OPENLOCO_IOS)
-    list(APPEND public_link_libraries "-framework Foundation")
+    list(APPEND public_link_libraries "-framework Foundation" "-framework CoreFoundation")
 endif()
 
 if (MSVC)
