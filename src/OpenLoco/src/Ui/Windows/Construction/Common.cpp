@@ -900,6 +900,7 @@ namespace OpenLoco::Ui::Windows::Construction
             }
 
             self.currentTab = widgetIndex - widx::tab_construction;
+            self.mobilePage = 0;
             self.frameNo = 0;
             self.flags &= ~(WindowFlags::maximised);
 
@@ -1334,6 +1335,11 @@ namespace OpenLoco::Ui::Windows::Construction
                 Construction::getEvents());
 
             window->setWidgets(Construction::getWidgets());
+            if (Ui::isMobileUi())
+            {
+                window->x = 90;
+                window->y = 52;
+            }
             window->currentTab = 0;
             window->activatedWidgets = 0;
 

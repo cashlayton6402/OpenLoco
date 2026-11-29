@@ -35,7 +35,7 @@ namespace OpenLoco::Ui::Windows::StationList
     static constexpr Ui::Size kMaxDimensions = { 640, 1200 };
     static constexpr Ui::Size kMinDimensions = { 192, 100 };
 
-    static constexpr uint8_t kRowHeight = 10; // CJK: 13
+    static int mobileRowHeight() { return Ui::isMobileUi() ? 72 : 10; }
 
     enum widx
     {
@@ -349,7 +349,7 @@ namespace OpenLoco::Ui::Windows::StationList
             return fallback;
         }
 
-        uint16_t currentIndex = yPos / kRowHeight;
+        uint16_t currentIndex = yPos / mobileRowHeight();
         if (currentIndex < window.rowCount && window.rowInfo[currentIndex] != -1)
         {
             return CursorId::handPointer;
@@ -442,12 +442,12 @@ namespace OpenLoco::Ui::Windows::StationList
             auto stationId = StationId(window.rowInfo[i]);
 
             // Skip items outside of view, or irrelevant to the current filter.
-            if (yPos + kRowHeight < rt.y || stationId == StationId::null)
+            if (yPos + mobileRowHeight() < rt.y || stationId == StationId::null)
             {
-                yPos += kRowHeight;
+                yPos += mobileRowHeight();
                 continue;
             }
-            else if (yPos >= yPos + kRowHeight + rt.height)
+            else if (yPos >= yPos + mobileRowHeight() + rt.height)
             {
                 break;
             }
@@ -457,7 +457,7 @@ namespace OpenLoco::Ui::Windows::StationList
             // Highlight selection.
             if (stationId == StationId(window.rowHover))
             {
-                drawingCtx.drawRect(0, yPos, window.width, kRowHeight, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
+                drawingCtx.drawRect(0, yPos, window.width, mobileRowHeight(), enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
                 text_colour_id = StringIds::wcolour2_stringid;
             }
 
@@ -537,7 +537,7 @@ namespace OpenLoco::Ui::Windows::StationList
                 tr.drawStringLeftClipped(point, 118, Colour::black, text_colour_id, args);
             }
 
-            yPos += kRowHeight;
+            yPos += mobileRowHeight();
         }
     }
 
@@ -686,7 +686,7 @@ namespace OpenLoco::Ui::Windows::StationList
     // 0x00491A0C
     static void onScrollMouseDown(Ui::Window& window, [[maybe_unused]] int16_t x, int16_t y, [[maybe_unused]] uint8_t scroll_index)
     {
-        uint16_t currentRow = y / kRowHeight;
+        uint16_t currentRow = y / mobileRowHeight();
         if (currentRow >= window.rowCount)
         {
             return;
@@ -706,7 +706,7 @@ namespace OpenLoco::Ui::Windows::StationList
     {
         window.flags &= ~(WindowFlags::notScrollView);
 
-        uint16_t currentRow = y / kRowHeight;
+        uint16_t currentRow = y / mobileRowHeight();
         int16_t currentStation = -1;
 
         if (currentRow < window.rowCount)
@@ -737,7 +737,7 @@ namespace OpenLoco::Ui::Windows::StationList
     // 0x00491999
     static void getScrollSize(Ui::Window& window, [[maybe_unused]] uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
     {
-        scrollHeight = kRowHeight * window.rowCount;
+        scrollHeight = mobileRowHeight() * window.rowCount;
     }
 
     // 0x00491841

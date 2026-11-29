@@ -1,9 +1,11 @@
 #include "Gui.h"
 #include "Graphics/Colour.h"
+#include "Input.h"
 #include "Map/Tile.h"
 #include "SceneManager.h"
 #include "Tutorial.h"
 #include "Ui.h"
+#include "Ui/ToolManager.h"
 #include "Ui/Widget.h"
 #include "Ui/Window.h"
 #include "Ui/WindowManager.h"
@@ -13,6 +15,38 @@ using namespace OpenLoco::Ui;
 
 namespace OpenLoco::Gui
 {
+    void applyUiProfile()
+    {
+        // A profile change abandons pending gestures and construction previews;
+        // it must never turn a previously selected position into a build.
+        ToolManager::toolCancel();
+        Input::cancelTouchPointer();
+        Ui::setTouchBuildPreview(false);
+        WindowManager::close(WindowType::buildVehicle);
+        WindowManager::close(WindowType::vehicleList);
+        WindowManager::close(WindowType::scenarioSelect);
+        WindowManager::close(WindowType::map);
+        WindowManager::close(WindowType::terraform);
+        WindowManager::close(WindowType::construction);
+        WindowManager::close(WindowType::company);
+        WindowManager::close(WindowType::companyList);
+        WindowManager::close(WindowType::stationList);
+        WindowManager::close(WindowType::messages);
+        WindowManager::close(WindowType::industryList);
+        WindowManager::close(WindowType::topToolbar);
+        WindowManager::close(WindowType::companyInfoPanel);
+        WindowManager::close(WindowType::timePanel);
+        if (SceneManager::isPlayMode())
+        {
+            Windows::ToolbarTop::open();
+            if (!Ui::isMobileUi())
+            {
+                Windows::CompanyInfoPanel::open();
+                Windows::TimePanel::open();
+            }
+        }
+        resize();
+    }
     // 0x00438A6C
     void init()
     {
@@ -34,8 +68,11 @@ namespace OpenLoco::Gui
         {
             Windows::ToolbarTop::open();
 
-            Windows::CompanyInfoPanel::open();
-            Windows::TimePanel::open();
+            if (!Ui::isMobileUi())
+            {
+                Windows::CompanyInfoPanel::open();
+                Windows::TimePanel::open();
+            }
 
             if (OpenLoco::Tutorial::state() != Tutorial::State::none)
             {
@@ -184,5 +221,18 @@ namespace OpenLoco::Gui
         }
 
         resizeMisc();
+        if (Ui::isMobileUi())
+        {
+            for (size_t i = 0; i < WindowManager::count(); ++i)
+            {
+                auto* window = WindowManager::get(i);
+                if (window->type == WindowType::buildVehicle || window->type == WindowType::vehicleList)
+                {
+                    window->callOnResize();
+                    window->callPrepareDraw();
+                    window->initScrollWidgets();
+                }
+            }
+        }
     }
 }

@@ -7,6 +7,7 @@
 #include "Graphics/ImageIds.h"
 #include "Graphics/SoftwareDrawingEngine.h"
 #include "Graphics/TextRenderer.h"
+#include "Gui.h"
 #include "Input.h"
 #include "Jukebox.h"
 #include "Localisation/FormatArguments.hpp"
@@ -29,6 +30,7 @@
 #include "Ui/Widgets/ButtonWidget.h"
 #include "Ui/Widgets/CaptionWidget.h"
 #include "Ui/Widgets/CheckboxWidget.h"
+#include "Ui/Widgets/ColourButtonWidget.h"
 #include "Ui/Widgets/DropdownWidget.h"
 #include "Ui/Widgets/FrameWidget.h"
 #include "Ui/Widgets/GroupBoxWidget.h"
@@ -633,7 +635,8 @@ namespace OpenLoco::Ui::Windows::Options
 
     namespace Rendering
     {
-        static constexpr Ui::Size kWindowSize = { 400, 218 };
+        static constexpr Ui::Size kWindowSize = { 400, 396 };
+        constexpr uint8_t kMenuOpacities[] = { 0, 25, 50, 75, 90, 100 };
 
         enum widx
         {
@@ -656,6 +659,14 @@ namespace OpenLoco::Ui::Windows::Options
             window_frame_style_label,
             window_frame_style,
             window_frame_style_btn,
+            ui_profile_label,
+            ui_profile,
+            ui_profile_btn,
+            menu_colour_label,
+            menu_colour,
+            menu_opacity_label,
+            menu_opacity,
+            menu_opacity_btn,
         };
 
         namespace Widx
@@ -672,6 +683,11 @@ namespace OpenLoco::Ui::Windows::Options
             constexpr WidgetId kShowCompanyAiPlanning{ "show_company_ai_planning" };
             constexpr WidgetId kWindowFrameStyle{ "window_frame_style" };
             constexpr WidgetId kWindowFrameStyleBtn{ "window_frame_style_btn" };
+            constexpr WidgetId kUiProfile{ "ui_profile" };
+            constexpr WidgetId kUiProfileBtn{ "ui_profile_btn" };
+            constexpr WidgetId kMenuColour{ "mobile_menu_colour" };
+            constexpr WidgetId kMenuOpacity{ "mobile_menu_opacity" };
+            constexpr WidgetId kMenuOpacityBtn{ "mobile_menu_opacity_btn" };
         }
 
         static constexpr auto _widgets = makeWidgets(
@@ -692,9 +708,15 @@ namespace OpenLoco::Ui::Windows::Options
             Widgets::Checkbox(Widx::kCashPopupRendering, { 10, 142 }, { 346, 12 }, WindowColour::secondary, StringIds::cash_popup_rendering, StringIds::tooltip_cash_popup_rendering),
             Widgets::Checkbox(Widx::kShowCompanyAiPlanning, { 10, 158 }, { 346, 12 }, WindowColour::secondary, StringIds::show_company_ai_planning, StringIds::show_company_ai_planning_tip),
 
-            Widgets::GroupBox({ 4, 180 }, { 392, 32 }, WindowColour::secondary, StringIds::userInterfaceGroup),
+            Widgets::GroupBox({ 4, 180 }, { 392, 210 }, WindowColour::secondary, StringIds::userInterfaceGroup),
             Widgets::Label({ 10, 195 }, { 215, 12 }, WindowColour::secondary, ContentAlign::left, StringIds::windowFrameStyle),
-            Widgets::dropdownWidgets(Widx::kWindowFrameStyle, Widx::kWindowFrameStyleBtn, { 235, 194 }, { 154, 12 }, WindowColour::secondary, StringIds::empty, StringIds::windowFrameStyleTip)
+            Widgets::dropdownWidgets(Widx::kWindowFrameStyle, Widx::kWindowFrameStyleBtn, { 235, 194 }, { 154, 12 }, WindowColour::secondary, StringIds::empty, StringIds::windowFrameStyleTip),
+            Widgets::Label({ 10, 235 }, { 155, 12 }, WindowColour::secondary, ContentAlign::left, StringIds::ui_profile),
+            Widgets::dropdownWidgets(Widx::kUiProfile, Widx::kUiProfileBtn, { 170, 218 }, { 219, 44 }, WindowColour::secondary, StringIds::empty, StringIds::ui_profile_tip),
+            Widgets::Label({ 10, 290 }, { 215, 16 }, WindowColour::secondary, ContentAlign::left, StringIds::mobile_menu_colour),
+            Widgets::ColourButton(Widx::kMenuColour, { 235, 276 }, { 154, 44 }, WindowColour::secondary, Widget::kContentNull),
+            Widgets::Label({ 10, 344 }, { 215, 16 }, WindowColour::secondary, ContentAlign::left, StringIds::mobile_menu_opacity),
+            Widgets::dropdownWidgets(Widx::kMenuOpacity, Widx::kMenuOpacityBtn, { 235, 330 }, { 154, 44 }, WindowColour::secondary, StringIds::mobile_opacity_percent)
 
         );
 
@@ -903,6 +925,32 @@ namespace OpenLoco::Ui::Windows::Options
                 case Widx::kWindowFrameStyleBtn:
                     windowFrameStyleMouseDown(self, wi);
                     break;
+                case Widx::kUiProfileBtn:
+                {
+                    const auto& widget = self.widgets[widx::ui_profile];
+                    Dropdown::show(self.x + widget.left, self.y + widget.top, widget.width() - 4, 44, self.getColour(WindowColour::secondary), 2, 44, 0xC0);
+                    Dropdown::add(0, StringIds::dropdown_stringid, StringIds::ui_profile_classic);
+                    Dropdown::add(1, StringIds::dropdown_stringid, StringIds::ui_profile_mobile);
+                    Dropdown::setItemSelected(enumValue(Config::get().uiProfile));
+                    break;
+                }
+                case Widx::kMenuColour:
+                    Dropdown::showColour(&self, &self.widgets[wi], 0x7FFFFFFF, static_cast<Colour>(Config::get().mobileMenuColour), self.getColour(WindowColour::secondary));
+                    break;
+                case Widx::kMenuOpacityBtn:
+                {
+                    const auto& widget = self.widgets[widx::menu_opacity];
+                    Dropdown::show(self.x + widget.left, self.y + widget.top, widget.width() - 4, 44, self.getColour(WindowColour::secondary), std::size(kMenuOpacities), 44, 0xC0);
+                    for (size_t i = 0; i < std::size(kMenuOpacities); ++i)
+                    {
+                        Dropdown::add(i, StringIds::mobile_opacity_percent, { uint16_t(kMenuOpacities[i]) });
+                        if (Config::get().mobileMenuOpacity == kMenuOpacities[i])
+                        {
+                            Dropdown::setItemSelected(i);
+                        }
+                    }
+                    break;
+                }
             }
         }
 
@@ -922,6 +970,31 @@ namespace OpenLoco::Ui::Windows::Options
                     break;
                 case Widx::kWindowFrameStyleBtn:
                     windowFrameStyleDropdown(item_index);
+                    break;
+                case Widx::kUiProfileBtn:
+                    if (item_index >= 0 && item_index <= 1 && item_index != enumValue(Config::get().uiProfile))
+                    {
+                        Config::get().uiProfile = static_cast<Config::UiProfile>(item_index);
+                        Config::write();
+                        Gui::applyUiProfile();
+                        Gfx::invalidateScreen();
+                    }
+                    break;
+                case Widx::kMenuColour:
+                    if (item_index >= 0)
+                    {
+                        Config::get().mobileMenuColour = Dropdown::getItemArgument(item_index, 2);
+                        Config::write();
+                        Gfx::invalidateScreen();
+                    }
+                    break;
+                case Widx::kMenuOpacityBtn:
+                    if (item_index >= 0 && item_index < static_cast<int>(std::size(kMenuOpacities)))
+                    {
+                        Config::get().mobileMenuOpacity = kMenuOpacities[item_index];
+                        Config::write();
+                        Gfx::invalidateScreen();
+                    }
                     break;
             }
         }
@@ -967,6 +1040,16 @@ namespace OpenLoco::Ui::Windows::Options
             };
 
             self.widgets[widx::window_frame_style].text = kWindowStyleStringIds[enumValue(Config::get().windowFrameStyle)];
+            self.widgets[widx::ui_profile].text = Config::get().uiProfile == Config::UiProfile::mobile ? StringIds::ui_profile_mobile : StringIds::ui_profile_classic;
+            self.widgets[widx::ui_profile_btn].left = self.widgets[widx::ui_profile].right - 43;
+            self.widgets[widx::ui_profile_btn].top = self.widgets[widx::ui_profile].top;
+            self.widgets[widx::ui_profile_btn].bottom = self.widgets[widx::ui_profile].bottom;
+            self.widgets[widx::menu_colour].image = Widget::kImageIdColourSet | Gfx::recolour(ImageIds::colour_swatch_recolourable, static_cast<Colour>(Config::get().mobileMenuColour));
+            self.widgets[widx::menu_opacity_btn].left = self.widgets[widx::menu_opacity].right - 43;
+            self.widgets[widx::menu_opacity_btn].top = self.widgets[widx::menu_opacity].top;
+            self.widgets[widx::menu_opacity_btn].bottom = self.widgets[widx::menu_opacity].bottom;
+            auto opacityArgs = FormatArguments(self.widgets[widx::menu_opacity].textArgs);
+            opacityArgs.push<uint16_t>(Config::get().mobileMenuOpacity);
 
             if (Config::get().landscapeSmoothing)
             {

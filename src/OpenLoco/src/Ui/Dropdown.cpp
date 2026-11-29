@@ -420,6 +420,11 @@ namespace OpenLoco::Ui::Dropdown
 
             flags &= ~(1 << 6);
 
+            if (Ui::isMobileUi())
+            {
+                _dropdownItemHeight = std::max<int>(_dropdownItemHeight, std::min<int>(44, (Ui::height() - 8) / std::max<int>(1, static_cast<int>(count))));
+            }
+
             uint16_t maxStringWidth = 0;
             for (uint8_t itemCount = 0; itemCount < count; itemCount++)
             {
@@ -526,6 +531,11 @@ namespace OpenLoco::Ui::Dropdown
         }
 
         flags &= ~(1 << 6);
+
+        if (Ui::isMobileUi())
+        {
+            _dropdownItemHeight = std::max<int>(_dropdownItemHeight, std::min<int>(44, (Ui::height() - 8) / std::max<int>(1, static_cast<int>(count))));
+        }
 
         _dropdownItemCount = static_cast<uint16_t>(count);
         _dropdownRowCount = 0;
@@ -870,8 +880,8 @@ namespace OpenLoco::Ui::Dropdown
 
         const uint8_t columnCount = getItemsPerRow(count);
         const uint8_t flags = 0x80;
-        const uint8_t itemWidth = 16;
-        const uint8_t itemHeight = 16;
+        const uint8_t itemWidth = Ui::isMobileUi() ? 40 : 16;
+        const uint8_t itemHeight = Ui::isMobileUi() ? 40 : 16;
         const int16_t x = window->x + widget->left;
         const int16_t y = window->y + widget->top;
         const int16_t heightOffset = widget->height() + 1;

@@ -13,6 +13,7 @@
 #include "Objects/TrackObject.h"
 #include "Objects/TrainSignalObject.h"
 #include "Scenario/ScenarioConstruction.h"
+#include "Ui.h"
 #include "Ui/Dropdown.h"
 #include "Ui/ToolManager.h"
 #include "Ui/ViewportInteraction.h"
@@ -117,6 +118,10 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
 
             case Widx::kBothDirections:
             {
+                if (Ui::isMobileUi())
+                {
+                    self.mobilePage = 0;
+                }
                 cState.isSignalBothDirections = 1;
                 ToolManager::toolCancel();
                 ToolManager::toolSet(self, widgetIndex, CursorId::placeSignal);
@@ -125,6 +130,10 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
 
             case Widx::kSingleDirection:
             {
+                if (Ui::isMobileUi())
+                {
+                    self.mobilePage = 1;
+                }
                 cState.isSignalBothDirections = 0;
                 ToolManager::toolCancel();
                 ToolManager::toolSet(self, widgetIndex, CursorId::placeSignal);
@@ -214,6 +223,13 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
         else
         {
             args.sides = getSide(args.pos, { x, y }, *elTrack, *viewport) ? 0x4000 : 0x8000;
+            if (Ui::isMobileUi())
+            {
+                if (const auto* window = WindowManager::find(WindowType::construction); window && window->mobilePage != 0)
+                {
+                    args.sides = window->mobilePage == 2 ? 0x4000 : 0x8000;
+                }
+            }
         }
 
         return { args };

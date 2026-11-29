@@ -3,6 +3,7 @@
 #include "Graphics/ImageIds.h"
 #include "Graphics/RenderTarget.h"
 #include "Graphics/TextRenderer.h"
+#include "Ui.h"
 #include "Ui/ScrollView.h"
 #include "Ui/Window.h"
 
@@ -168,7 +169,8 @@ namespace OpenLoco::Ui::Widgets
         const auto size = widget.size();
 
         // Draw background with inset
-        drawingCtx.fillRectInset(Ui::Point{}, size, widgetState.colour, widgetState.flags | Gfx::RectInsetFlags::borderInset | Gfx::RectInsetFlags::fillDarker);
+        const bool mobilePanel = Ui::isMobileUi() && window->hasFlags(WindowFlags::noBackground);
+        drawingCtx.fillRectInset(Ui::Point{}, size, widgetState.colour, widgetState.flags | Gfx::RectInsetFlags::borderInset | (mobilePanel ? Gfx::RectInsetFlags::fillNone : Gfx::RectInsetFlags::fillDarker));
 
         // Adjusted content area (1px inset)
         auto contentPos = Point{ kScrollbarMargin, kScrollbarMargin };

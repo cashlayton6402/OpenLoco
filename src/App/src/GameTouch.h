@@ -28,6 +28,9 @@ namespace OpenLoco::App
         std::deque<SDL_Event> _events;
         Ios::TouchGestures _gestures;
         Ios::TouchPlacement _placement;
+        std::optional<Ios::TouchPoint> _mobilePreview;
+        uint64_t _previewSpecification = 0;
+        bool _mobileProfile = false;
         Target _target = Target::none;
         uint8_t _windowType = 0;
         uint16_t _windowNumber = 0;

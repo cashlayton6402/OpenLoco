@@ -14,6 +14,8 @@
 #include "Objects/ObjectManager.h"
 #include "OpenLoco.h"
 #include "Ui/Chart.h"
+#include "Ui/MobileLayout.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/ToolManager.h"
 #include "Ui/Widget.h"
 #include "Ui/Widgets/CaptionWidget.h"
@@ -38,7 +40,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
     static GraphSettings _graphSettings; // 0x0113DC7A
 
     static constexpr auto kLegendMargin = 6;
-    static constexpr auto kLegendWidth = 100;
+    static int legendWidth() { return Ui::isMobileUi() ? 240 : 100; }
     static constexpr auto kWindowPadding = 4;
 
     namespace Common
@@ -105,7 +107,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
     {
         static constexpr Ui::Size kWindowSize = { 640, 272 };
 
-        static constexpr uint8_t kRowHeight = 25;
+        static int mobileRowHeight() { return Ui::isMobileUi() ? 72 : 25; }
 
         enum widx
         {
@@ -291,13 +293,13 @@ namespace OpenLoco::Ui::Windows::CompanyList
         // 0x00436321
         static void getScrollSize(Window& self, [[maybe_unused]] uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
         {
-            scrollHeight = self.rowCount * kRowHeight;
+            scrollHeight = self.rowCount * mobileRowHeight();
         }
 
         // 0x004363A0
         static void onScrollMouseDown(Window& self, [[maybe_unused]] int16_t x, int16_t y, [[maybe_unused]] uint8_t scroll_index)
         {
-            uint16_t currentRow = y / kRowHeight;
+            uint16_t currentRow = y / mobileRowHeight();
             if (currentRow >= self.rowCount)
             {
                 return;
@@ -317,7 +319,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
         {
             self.flags &= ~(WindowFlags::notScrollView);
 
-            uint16_t currentRow = y / kRowHeight;
+            uint16_t currentRow = y / mobileRowHeight();
             int16_t currentCompany = -1;
 
             if (currentRow < self.rowCount)
@@ -350,7 +352,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
                 return fallback;
             }
 
-            uint16_t currentIndex = yPos / kRowHeight;
+            uint16_t currentIndex = yPos / mobileRowHeight();
             if (currentIndex < self.rowCount && self.rowInfo[currentIndex] != -1)
             {
                 return CursorId::handPointer;
@@ -639,9 +641,9 @@ namespace OpenLoco::Ui::Windows::CompanyList
             self.draw(drawingCtx);
             Common::drawTabs(self, drawingCtx);
 
-            _graphSettings.left = 4;
+            _graphSettings.left = Ui::isMobileUi() ? 72 : 4;
             _graphSettings.top = self.widgets[Common::widx::panel].top + 4;
-            _graphSettings.width = self.width - kLegendWidth - kLegendMargin - 2 * kWindowPadding;
+            _graphSettings.width = self.width - legendWidth() - kLegendMargin - 2 * kWindowPadding - (Ui::isMobileUi() ? 68 : 0);
             _graphSettings.height = self.height - self.widgets[Common::widx::panel].top - 2 * kWindowPadding;
             _graphSettings.yOffset = 17;
             _graphSettings.xOffset = 40;
@@ -727,9 +729,9 @@ namespace OpenLoco::Ui::Windows::CompanyList
             self.draw(drawingCtx);
             Common::drawTabs(self, drawingCtx);
 
-            _graphSettings.left = 4;
+            _graphSettings.left = Ui::isMobileUi() ? 72 : 4;
             _graphSettings.top = self.widgets[Common::widx::panel].top + 4;
-            _graphSettings.width = self.width - kLegendWidth - kLegendMargin - 2 * kWindowPadding;
+            _graphSettings.width = self.width - legendWidth() - kLegendMargin - 2 * kWindowPadding - (Ui::isMobileUi() ? 68 : 0);
             _graphSettings.height = self.height - self.widgets[Common::widx::panel].top - 2 * kWindowPadding;
             _graphSettings.yOffset = 17;
             _graphSettings.xOffset = 45;
@@ -815,9 +817,9 @@ namespace OpenLoco::Ui::Windows::CompanyList
             self.draw(drawingCtx);
             Common::drawTabs(self, drawingCtx);
 
-            _graphSettings.left = 4;
+            _graphSettings.left = Ui::isMobileUi() ? 72 : 4;
             _graphSettings.top = self.widgets[Common::widx::panel].top + 4;
-            _graphSettings.width = self.width - kLegendWidth - kLegendMargin - 2 * kWindowPadding;
+            _graphSettings.width = self.width - legendWidth() - kLegendMargin - 2 * kWindowPadding - (Ui::isMobileUi() ? 68 : 0);
             _graphSettings.height = self.height - self.widgets[Common::widx::panel].top - 2 * kWindowPadding;
             _graphSettings.yOffset = 17;
             _graphSettings.xOffset = 65;
@@ -903,9 +905,9 @@ namespace OpenLoco::Ui::Windows::CompanyList
             self.draw(drawingCtx);
             Common::drawTabs(self, drawingCtx);
 
-            _graphSettings.left = 4;
+            _graphSettings.left = Ui::isMobileUi() ? 72 : 4;
             _graphSettings.top = self.widgets[Common::widx::panel].top + 4;
-            _graphSettings.width = self.width - kLegendWidth - kLegendMargin - 2 * kWindowPadding;
+            _graphSettings.width = self.width - legendWidth() - kLegendMargin - 2 * kWindowPadding - (Ui::isMobileUi() ? 68 : 0);
             _graphSettings.height = self.height - self.widgets[Common::widx::panel].top - 2 * kWindowPadding;
             _graphSettings.yOffset = 17;
             _graphSettings.xOffset = 90;
@@ -1035,6 +1037,14 @@ namespace OpenLoco::Ui::Windows::CompanyList
                     continue;
                 }
 
+                if (Ui::isMobileUi())
+                {
+                    drawingCtx.fillRect(x, y + 2, x + 18, y + 20, Colours::getShade(_cargoLineColour[i], 6), Gfx::RectFlags::none);
+                    MobileTheme::text(drawingCtx, { x + 26, y }, legendWidth() - 30, cargo->name);
+                    y += 24;
+                    cargoCount++;
+                    continue;
+                }
                 auto colour = _cargoLineColour[i];
                 auto palette = Colours::getShade(colour, 6);
                 auto stringId = StringIds::small_black_string;
@@ -1068,9 +1078,9 @@ namespace OpenLoco::Ui::Windows::CompanyList
             self.draw(drawingCtx);
             Common::drawTabs(self, drawingCtx);
 
-            _graphSettings.left = 4;
+            _graphSettings.left = Ui::isMobileUi() ? 72 : 4;
             _graphSettings.top = self.widgets[Common::widx::panel].top + 14;
-            _graphSettings.width = self.width - kLegendWidth - kLegendMargin - 2 * kWindowPadding;
+            _graphSettings.width = self.width - legendWidth() - kLegendMargin - 2 * kWindowPadding - (Ui::isMobileUi() ? 68 : 0);
             _graphSettings.height = self.height - self.widgets[Common::widx::panel].top - 20 - 2 * kWindowPadding;
             _graphSettings.yOffset = 17;
             _graphSettings.xOffset = 80;
@@ -1135,7 +1145,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
             }
 
             {
-                auto x = self.width - kLegendWidth - kWindowPadding;
+                auto x = self.width - legendWidth() - kWindowPadding;
                 auto y = 52;
 
                 drawGraphLegend(self, drawingCtx, x, y);
@@ -1172,7 +1182,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
                 auto* frontWindow = WindowManager::findAt(location);
                 const auto xDiff = location.x - x;
                 const auto yDiff = location.y - y;
-                if (frontWindow != nullptr && frontWindow == &self && xDiff <= kLegendWidth && xDiff >= 0 && yDiff < 320 && yDiff >= 0)
+                if (frontWindow != nullptr && frontWindow == &self && xDiff <= legendWidth() && xDiff >= 0 && yDiff < (Ui::isMobileUi() ? 768 : 320) && yDiff >= 0)
                 {
                     auto listY = yDiff;
                     uint8_t cargoItem = 0;
@@ -1183,7 +1193,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
                         {
                             continue;
                         }
-                        listY -= 10;
+                        listY -= Ui::isMobileUi() ? 24 : 10;
                         if (listY <= 0)
                         {
                             selectedCargo = 1ULL << cargoItem;
@@ -1375,12 +1385,12 @@ namespace OpenLoco::Ui::Windows::CompanyList
                 auto* frontWindow = WindowManager::findAt(location);
                 const auto xDiff = location.x - x;
                 const auto yDiff = location.y - y;
-                if (frontWindow != nullptr && frontWindow == &self && xDiff <= kLegendWidth && xDiff >= 0 && yDiff < 150 && yDiff >= 0)
+                if (frontWindow != nullptr && frontWindow == &self && xDiff <= legendWidth() && xDiff >= 0 && yDiff < (Ui::isMobileUi() ? 360 : 150) && yDiff >= 0)
                 {
                     auto listY = yDiff;
                     for (auto& company : CompanyManager::companies())
                     {
-                        listY -= 10;
+                        listY -= Ui::isMobileUi() ? 24 : 10;
                         if (listY <= 0)
                         {
                             selectedCompany = 1ULL << enumValue(company.id());
@@ -1407,7 +1417,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
             self.callPrepareDraw();
             WindowManager::invalidateWidget(WindowType::companyList, self.number, self.currentTab + Common::widx::tab_company_list);
 
-            auto legendX = self.x + self.width - kWindowPadding - kLegendWidth;
+            auto legendX = self.x + self.width - kWindowPadding - legendWidth();
             auto legendY = self.y + 52;
 
             switch (self.currentTab + widx::tab_company_list)
@@ -1506,6 +1516,10 @@ namespace OpenLoco::Ui::Windows::CompanyList
         // 0x00437637
         static void drawTabs(Window& self, Gfx::DrawingContext& drawingCtx)
         {
+            if (MobileLayout::drawGraphFrame(self, drawingCtx))
+            {
+                return;
+            }
             auto tr = Gfx::TextRenderer(drawingCtx);
 
             auto skin = ObjectManager::get<InterfaceSkinObject>();
@@ -1687,6 +1701,15 @@ namespace OpenLoco::Ui::Windows::CompanyList
             {
                 auto companyColour = CompanyManager::getCompanyColour(company.id());
                 auto colour = Colours::getShade(companyColour, 6);
+                if (Ui::isMobileUi())
+                {
+                    drawingCtx.fillRect(x, y + 2, x + 18, y + 20, colour, Gfx::RectFlags::none);
+                    MobileTheme::text(drawingCtx, { x + 26, y }, legendWidth() - 30, company.name);
+                    y += 24;
+                    companyCount++;
+                    continue;
+                }
+
                 auto stringId = StringIds::small_black_string;
 
                 if (self.var_854 & (1 << companyCount))
@@ -1743,7 +1766,7 @@ namespace OpenLoco::Ui::Windows::CompanyList
                 Ui::drawGraph(_graphSettings, self, drawingCtx);
             }
 
-            auto x = self.width - kLegendWidth - kWindowPadding;
+            auto x = self.width - legendWidth() - kWindowPadding;
             auto y = 52;
             Common::drawGraphLegend(self, drawingCtx, x, y);
         }

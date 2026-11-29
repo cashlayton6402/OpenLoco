@@ -228,6 +228,16 @@ namespace YAML
         static const convert_pair_vector<ScreenMode>& getEntries() { return kScreenModeEntries; }
     };
 
+    const convert_pair_vector<UiProfile> kUiProfileEntries = {
+        enum_def(UiProfile, classic),
+        enum_def(UiProfile, mobile),
+    };
+    template<>
+    struct convert<UiProfile> : convert_enum_base<UiProfile>
+    {
+        static const convert_pair_vector<UiProfile>& getEntries() { return kUiProfileEntries; }
+    };
+
     // WindowFrameStyle
     const convert_pair_vector<WindowFrameStyle> kWindowFrameStyleEntries = {
         enum_def(WindowFrameStyle, background),

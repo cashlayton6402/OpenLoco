@@ -1726,7 +1726,7 @@ namespace OpenLoco::Ui::Windows::CompanyWindow
             constexpr WidgetId kLoanAutopay{ "loan_autopay" };
         }
 
-        constexpr uint16_t expenditureColumnWidth = 128;
+        static int mobileExpenditureWidth() { return Ui::isMobileUi() ? 180 : 128; }
 
         static constexpr auto kWidgets = makeWidgets(
             Common::makeCommonWidgets(636, 319, StringIds::title_company_finances),
@@ -1980,7 +1980,7 @@ namespace OpenLoco::Ui::Windows::CompanyWindow
             auto point = Point(x, y);
             tr.drawStringRight(point, Colour::black, mainFormat, args);
 
-            drawingCtx.fillRect(x - expenditureColumnWidth + 10, y - 2, x, y - 2, PaletteIndex::black0, Gfx::RectFlags::none);
+            drawingCtx.fillRect(x - mobileExpenditureWidth() + 10, y - 2, x, y - 2, PaletteIndex::black0, Gfx::RectFlags::none);
         }
 
         // 0x0043361E
@@ -1994,7 +1994,7 @@ namespace OpenLoco::Ui::Windows::CompanyWindow
                 if (i % 2 == 0)
                 {
                     auto colour = Colours::getShade(self.getColour(WindowColour::secondary).c(), 6);
-                    drawingCtx.fillRect(0, y, expenditureColumnWidth * 17, y + 9, colour, Gfx::RectFlags::crossHatching);
+                    drawingCtx.fillRect(0, y, mobileExpenditureWidth() * 17, y + 9, colour, Gfx::RectFlags::crossHatching);
                 }
 
                 y += 10;
@@ -2006,7 +2006,7 @@ namespace OpenLoco::Ui::Windows::CompanyWindow
             uint8_t expenditureYears = std::min<uint8_t>(company->numExpenditureYears, kExpenditureHistoryCapacity);
 
             // Paint years on top of scroll area.
-            int16_t x = 132 - self.widgets[widx::scrollview].left + expenditureColumnWidth;
+            int16_t x = 132 - self.widgets[widx::scrollview].left + mobileExpenditureWidth();
             for (auto i = 0; i < expenditureYears; i++)
             {
                 y = 46 - self.widgets[widx::scrollview].top;
@@ -2017,7 +2017,7 @@ namespace OpenLoco::Ui::Windows::CompanyWindow
                 auto sum = drawFinanceExpenditureColumn(drawingCtx, x, y, columnIndex, *company);
                 drawFinanceSum(drawingCtx, x, y, sum);
 
-                x += expenditureColumnWidth;
+                x += mobileExpenditureWidth();
             }
         }
 
@@ -2140,7 +2140,7 @@ namespace OpenLoco::Ui::Windows::CompanyWindow
         static void getScrollSize(Window& self, [[maybe_unused]] uint32_t scrollIndex, int32_t& scrollWidth, [[maybe_unused]] int32_t& scrollHeight)
         {
             const auto& company = CompanyManager::get(CompanyId(self.number));
-            scrollWidth = company->numExpenditureYears * expenditureColumnWidth;
+            scrollWidth = company->numExpenditureYears * mobileExpenditureWidth();
         }
 
         // 0x00433887

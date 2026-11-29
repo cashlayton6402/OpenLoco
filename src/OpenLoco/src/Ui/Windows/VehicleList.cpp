@@ -18,6 +18,7 @@
 #include "Ui/ToolManager.h"
 #include "Ui/ToolTip.h"
 #include "Ui/Widget.h"
+#include "Ui/Widgets/ButtonWidget.h"
 #include "Ui/Widgets/CaptionWidget.h"
 #include "Ui/Widgets/DropdownWidget.h"
 #include "Ui/Widgets/FrameWidget.h"
@@ -72,6 +73,7 @@ namespace OpenLoco::Ui::Windows::VehicleList
         filter_type_btn,
         cargo_type,
         cargo_type_btn,
+        purchase,
     };
 
     namespace Widx
@@ -118,7 +120,8 @@ namespace OpenLoco::Ui::Windows::VehicleList
         Widgets::ScrollView(Widx::kScrollview, { 3, 56 }, { 544, 138 }, WindowColour::secondary, Scrollbars::vertical),
         Widgets::Label(Widx::kStatusBar, { 3, kWindowSize.height - 13 }, { kWindowSize.width - kResizeHandleSize, 10 }, WindowColour::secondary, ContentAlign::left, StringIds::black_stringid),
         Widgets::dropdownWidgets(Widx::kFilterType, Widx::kFilterTypeBtn, { 280 - 16, 200 }, { 120, 12 }, WindowColour::secondary, StringIds::wcolour2_stringid),
-        Widgets::dropdownWidgets(Widx::kCargoType, Widx::kCargoTypeBtn, { 402 - 16, 200 }, { 150, 12 }, WindowColour::secondary, StringIds::wcolour2_stringid)
+        Widgets::dropdownWidgets(Widx::kCargoType, Widx::kCargoTypeBtn, { 402 - 16, 200 }, { 150, 12 }, WindowColour::secondary, StringIds::wcolour2_stringid),
+        Widgets::Button(WidgetId{ "purchase" }, { 3, 160 }, { 160, 48 }, WindowColour::secondary, StringIds::mobile_vehicles_buy)
 
     );
 
@@ -614,6 +617,41 @@ namespace OpenLoco::Ui::Windows::VehicleList
         }
 
         widget.text = filterActive ? StringIds::wcolour2_stringid : StringIds::empty;
+        self.widgets[widx::purchase].hidden = !Ui::isMobileUi() || CompanyId(self.number) != CompanyManager::getControllingId();
+        if (Ui::isMobileUi())
+        {
+            self.rowHeight = 48;
+            auto place = [&](int index, int x, int y, int w, int h) {
+                auto& item = self.widgets[index];
+                item.left = x;
+                item.right = x + w - 1;
+                item.top = y;
+                item.bottom = y + h - 1;
+            };
+            place(widx::close_button, self.width - 50, 2, 46, 44);
+            self.widgets[widx::close_button].events.draw = &Widgets::Button::draw;
+            self.widgets[widx::close_button].text = StringIds::label_button_cancel;
+            self.widgets[widx::caption].right = self.width - 54;
+            for (int i = 0; i < 6; ++i)
+            {
+                place(widx::tab_trains + i, 6, 50 + i * 52, 52, 48);
+                self.widgets[widx::tab_trains + i].events.draw = &Widgets::Button::draw;
+                self.widgets[widx::tab_trains + i].text = StringIds::empty;
+            }
+            const int headerWidth = (self.width - 72) / 4;
+            for (int i = 0; i < 4; ++i)
+            {
+                place(widx::sort_name + i, 64 + i * headerWidth, 48, headerWidth, 32);
+            }
+            place(widx::company_select, 6, 370, 48, 44);
+            place(widx::scrollview, 64, 84, self.width - 70, self.height - 202);
+            place(widx::purchase, self.width - 174, self.height - 58, 166, 48);
+            const int filterWidth = (self.width - 72) / 2;
+            place(widx::filter_type, 64, self.height - 110, filterWidth, 44);
+            place(widx::filter_type_btn, 64 + filterWidth - 44, self.height - 110, 44, 44);
+            place(widx::cargo_type, 68 + filterWidth, self.height - 110, filterWidth, 44);
+            place(widx::cargo_type_btn, 68 + filterWidth * 2 - 44, self.height - 110, 44, 44);
+        }
     }
 
     // 0x004C211C
@@ -786,6 +824,12 @@ namespace OpenLoco::Ui::Windows::VehicleList
     {
         switch (id)
         {
+            case WidgetId{ "purchase" }:
+                if (Ui::isMobileUi() && CompanyId(self.number) == CompanyManager::getControllingId())
+                {
+                    BuildVehicle::openByType(static_cast<VehicleType>(self.currentTab));
+                }
+                break;
             case Widx::kCloseButton:
                 WindowManager::close(&self);
                 break;
@@ -1099,7 +1143,17 @@ namespace OpenLoco::Ui::Windows::VehicleList
     {
         self.flags |= WindowFlags::resizable;
 
-        self.setSizeBounds(kMinDimensions, kMaxDimensions);
+        if (Ui::isMobileUi())
+        {
+            const Ui::Size size{ std::clamp<int>(Ui::width() - 264, 500, 680), std::clamp<int>(Ui::height() - 116, 480, 680) };
+            self.setSizeBounds(size, size);
+            self.x = 90;
+            self.y = 50;
+        }
+        else
+        {
+            self.setSizeBounds(kMinDimensions, kMaxDimensions);
+        }
 
         // Basic frame widget dimensions
         self.widgets[widx::frame].right = self.width - 1;

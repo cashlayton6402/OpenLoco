@@ -187,6 +187,9 @@ namespace OpenLoco::Config
         // General UI
         _config.allowMultipleInstances = config["allow_multiple_instances"].as<bool>(false);
         _config.cashPopupRendering = config["cashPopupRendering"].as<bool>(true);
+        _config.uiProfile = config["uiProfile"].as<UiProfile>(UiProfile::classic);
+        _config.mobileMenuColour = std::clamp(config["mobileMenuColour"].as<int>(1), 0, 30);
+        _config.mobileMenuOpacity = std::clamp(config["mobileMenuOpacity"].as<int>(90), 0, 100);
         _config.edgeScrolling = config["edgeScrolling"].as<bool>(true);
         _config.edgeScrollingSpeed = config["edgeScrollingSpeed"].as<int32_t>(12);
         _config.invertRightMouseViewPan = config["invertRightMouseViewPan"].as<bool>(false);
@@ -328,6 +331,9 @@ namespace OpenLoco::Config
         // General UI
         node["allow_multiple_instances"] = _config.allowMultipleInstances;
         node["cashPopupRendering"] = _config.cashPopupRendering;
+        node["uiProfile"] = _config.uiProfile;
+        node["mobileMenuColour"] = static_cast<int>(_config.mobileMenuColour);
+        node["mobileMenuOpacity"] = static_cast<int>(_config.mobileMenuOpacity);
         node["edgeScrolling"] = _config.edgeScrolling;
         node["edgeScrollingSpeed"] = _config.edgeScrollingSpeed;
         node["toolbarAutoMenu"] = _config.toolbarAutoMenu;

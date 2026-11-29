@@ -649,9 +649,9 @@ namespace OpenLoco::Ui::Windows::IndustryList
     {
         static constexpr Ui::Size kWindowSize = { 578, 172 };
 
-        static constexpr uint8_t kColumnWidth = 112;
-        static constexpr uint8_t kRowHeight = 112;
-        static constexpr uint8_t kColsPerRow = 5;
+        static int industryColumnWidth() { return Ui::isMobileUi() ? 148 : 112; }
+        static int industryRowHeight() { return Ui::isMobileUi() ? 128 : 112; }
+        static int industryColsPerRow() { return Ui::isMobileUi() ? 3 : 5; }
 
         enum widx
         {
@@ -665,7 +665,7 @@ namespace OpenLoco::Ui::Windows::IndustryList
 
         static constexpr auto widgets = makeWidgets(
             Common::makeCommonWidgets(577, 171, StringIds::title_fund_new_industries),
-            Widgets::ScrollView(Widx::kScrollview, { 3, 45 }, { 549, kRowHeight }, WindowColour::secondary, Scrollbars::vertical)
+            Widgets::ScrollView(Widx::kScrollview, { 3, 45 }, { 549, 112 }, WindowColour::secondary, Scrollbars::vertical)
 
         );
 
@@ -772,7 +772,7 @@ namespace OpenLoco::Ui::Windows::IndustryList
 
         static int getRowIndex(int16_t x, int16_t y)
         {
-            return (x / kColumnWidth) + (y / kRowHeight) * kColsPerRow;
+            return (x / industryColumnWidth()) + (y / industryRowHeight()) * industryColsPerRow();
         }
 
         // 0x00458966
@@ -940,13 +940,13 @@ namespace OpenLoco::Ui::Windows::IndustryList
         // 0x004586EA
         static void getScrollSize(Window& self, [[maybe_unused]] uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
         {
-            scrollWidth = kColumnWidth * kColsPerRow;
-            scrollHeight = (self.rowCount + (kColsPerRow - 1)) / kColsPerRow;
+            scrollWidth = industryColumnWidth() * industryColsPerRow();
+            scrollHeight = (self.rowCount + (industryColsPerRow() - 1)) / industryColsPerRow();
             if (scrollHeight == 0)
             {
                 scrollHeight += 1;
             }
-            scrollHeight *= kRowHeight;
+            scrollHeight *= industryRowHeight();
         }
 
         // 0x00458352
@@ -955,19 +955,22 @@ namespace OpenLoco::Ui::Windows::IndustryList
             const auto& rt = drawingCtx.currentRenderTarget();
 
             auto shade = Colours::getShade(self.getColour(WindowColour::secondary).c(), 4);
-            drawingCtx.clear(shade);
+            if (!Ui::isMobileUi())
+            {
+                drawingCtx.clear(shade);
+            }
 
             uint16_t xPos = 0;
             uint16_t yPos = 0;
             for (uint16_t i = 0; i < self.rowCount; i++)
             {
-                if (yPos + kRowHeight < rt.y)
+                if (yPos + industryRowHeight() < rt.y)
                 {
-                    xPos += kColumnWidth;
-                    if (xPos >= kColumnWidth * kColsPerRow) // full row
+                    xPos += industryColumnWidth();
+                    if (xPos >= industryColumnWidth() * industryColsPerRow()) // full row
                     {
                         xPos = 0;
-                        yPos += kRowHeight;
+                        yPos += industryRowHeight();
                     }
                     continue;
                 }
@@ -980,30 +983,30 @@ namespace OpenLoco::Ui::Windows::IndustryList
                 {
                     if (self.rowInfo[i] == self.var_846)
                     {
-                        drawingCtx.drawRectInset(xPos, yPos, kColumnWidth, kRowHeight, self.getColour(WindowColour::secondary), Gfx::RectInsetFlags::colourLight);
+                        drawingCtx.drawRectInset(xPos, yPos, industryColumnWidth(), industryRowHeight(), self.getColour(WindowColour::secondary), Gfx::RectInsetFlags::colourLight);
                     }
                 }
                 else
                 {
-                    drawingCtx.drawRectInset(xPos, yPos, kColumnWidth, kRowHeight, self.getColour(WindowColour::secondary), (Gfx::RectInsetFlags::colourLight | Gfx::RectInsetFlags::borderInset));
+                    drawingCtx.drawRectInset(xPos, yPos, industryColumnWidth(), industryRowHeight(), self.getColour(WindowColour::secondary), (Gfx::RectInsetFlags::colourLight | Gfx::RectInsetFlags::borderInset));
                 }
 
                 auto industryObj = ObjectManager::get<IndustryObject>(self.rowInfo[i]);
 
-                auto clipped = Gfx::clipRenderTarget(rt, Ui::Rect(xPos + 1, yPos + 1, kColumnWidth - 2, kRowHeight - 2));
+                auto clipped = Gfx::clipRenderTarget(rt, Ui::Rect(xPos + 1, yPos + 1, industryColumnWidth() - 2, industryRowHeight() - 2));
                 if (clipped)
                 {
                     drawingCtx.pushRenderTarget(*clipped);
-                    industryObj->drawIndustry(drawingCtx, kColumnWidth / 2, kRowHeight / 2 + 40);
+                    industryObj->drawIndustry(drawingCtx, industryColumnWidth() / 2, industryRowHeight() / 2 + 40);
                     drawingCtx.popRenderTarget();
                 }
 
-                xPos += kColumnWidth;
+                xPos += industryColumnWidth();
 
-                if (xPos >= kColumnWidth * kColsPerRow) // full row
+                if (xPos >= industryColumnWidth() * industryColsPerRow()) // full row
                 {
                     xPos = 0;
-                    yPos += kRowHeight;
+                    yPos += industryRowHeight();
                 }
             }
         }
@@ -1174,8 +1177,8 @@ namespace OpenLoco::Ui::Windows::IndustryList
                 activeCell = 0;
             }
 
-            auto focusRow = activeCell / kColsPerRow;
-            auto offsetY = focusRow * kRowHeight;
+            auto focusRow = activeCell / industryColsPerRow();
+            auto offsetY = focusRow * industryRowHeight();
 
             self.scrollAreas[0].contentOffsetY = offsetY;
             Ui::ScrollView::updateThumbs(self, widx::scrollview);

@@ -78,7 +78,7 @@ namespace OpenLoco::Ui::Windows::MessageWindow
     {
         static constexpr Ui::Size kMinWindowSize = { 366, 217 };
         static constexpr Ui::Size kMaxWindowSize = { 366, 1200 };
-        static int8_t messageHeight = 39;
+        static int mobileMessageHeight() { return Ui::isMobileUi() ? 64 : 39; }
 
         enum widx
         {
@@ -132,15 +132,19 @@ namespace OpenLoco::Ui::Windows::MessageWindow
         // 0x0042A871
         static void getScrollSize([[maybe_unused]] Window& self, [[maybe_unused]] uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
         {
-            scrollHeight = MessageManager::getNumMessages() * messageHeight;
+            scrollHeight = MessageManager::getNumMessages() * mobileMessageHeight();
         }
 
         // 0x0042A8B9
         static void scrollMouseDown(Ui::Window& self, [[maybe_unused]] int16_t x, int16_t y, [[maybe_unused]] uint8_t scrollIndex)
         {
-            auto messageIndex = y / messageHeight;
+            auto messageIndex = y / mobileMessageHeight();
+            if (Ui::isMobileUi())
+            {
+                messageIndex = MessageManager::getNumMessages() - 1 - messageIndex;
+            }
 
-            if (messageIndex >= MessageManager::getNumMessages())
+            if (messageIndex < 0 || messageIndex >= MessageManager::getNumMessages())
             {
                 return;
             }
@@ -176,10 +180,14 @@ namespace OpenLoco::Ui::Windows::MessageWindow
         {
             self.flags &= ~(WindowFlags::notScrollView);
 
-            auto messageIndex = y / messageHeight;
+            auto messageIndex = y / mobileMessageHeight();
+            if (Ui::isMobileUi())
+            {
+                messageIndex = MessageManager::getNumMessages() - 1 - messageIndex;
+            }
             auto messageId = 0xFFFF;
 
-            if (messageIndex < MessageManager::getNumMessages())
+            if (messageIndex >= 0 && messageIndex < MessageManager::getNumMessages())
             {
                 messageId = messageIndex;
             }
@@ -228,9 +236,9 @@ namespace OpenLoco::Ui::Windows::MessageWindow
             auto height = 0;
             for (auto i = 0; i < MessageManager::getNumMessages(); i++)
             {
-                if (height + messageHeight <= rt.y)
+                if (height + mobileMessageHeight() <= rt.y)
                 {
-                    height += messageHeight;
+                    height += mobileMessageHeight();
                     continue;
                 }
                 else if (height >= rt.y + rt.height)
@@ -268,7 +276,7 @@ namespace OpenLoco::Ui::Windows::MessageWindow
                     auto width = self.widgets[widx::scrollview].width() - 14;
                     auto point = Point(0, height + 6);
                     tr.drawStringLeftWrapped(point, width, Colour::black, stringId, args);
-                    height += messageHeight;
+                    height += mobileMessageHeight();
                 }
             }
         }
@@ -368,7 +376,7 @@ namespace OpenLoco::Ui::Windows::MessageWindow
             scrollHeight = 0;
         }
 
-        window->scrollAreas[0].contentOffsetY = scrollHeight;
+        window->scrollAreas[0].contentOffsetY = Ui::isMobileUi() ? 0 : scrollHeight;
 
         Ui::ScrollView::updateThumbs(*window, Messages::widx::scrollview);
     }

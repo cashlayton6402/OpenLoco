@@ -1,19 +1,24 @@
 #include "Audio/Audio.h"
 #include "Config.h"
+#include "Date.h"
 #include "Entities/EntityManager.h"
 #include "Game.h"
 #include "GameCommands/GameCommands.h"
 #include "GameCommands/General/LoadSaveQuit.h"
+#include "GameCommands/General/SetGameSpeed.h"
+#include "GameCommands/General/TogglePause.h"
 #include "GameState.h"
 #include "Graphics/Colour.h"
 #include "Graphics/DrawingContext.h"
 #include "Graphics/Gfx.h"
 #include "Graphics/ImageIds.h"
+#include "Graphics/TextRenderer.h"
 #include "Input.h"
 #include "Jukebox.h"
 #include "Localisation/StringIds.h"
 #include "MultiPlayer.h"
 #include "Network/Network.h"
+#include "Objects/CompetitorObject.h"
 #include "Objects/InterfaceSkinObject.h"
 #include "Objects/LandObject.h"
 #include "Objects/ObjectManager.h"
@@ -25,19 +30,24 @@
 #include "SceneManager.h"
 #include "Tutorial.h"
 #include "Ui/Dropdown.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/Screenshot.h"
 #include "Ui/ToolManager.h"
 #include "Ui/Widget.h"
+#include "Ui/Widgets/ButtonWidget.h"
 #include "Ui/Widgets/ImageButtonAltWidget.h"
 #include "Ui/WindowManager.h"
+#include "Ui/Windows/Construction/Construction.h"
 #include "Vehicles/Vehicle.h"
 #include "Vehicles/VehicleHead.h"
 #include "Vehicles/VehicleManager.h"
+#include "World/Company.h"
 #include "World/CompanyManager.h"
 #include "World/StationManager.h"
 #include "World/TownManager.h"
 
 #include <OpenLoco/Utility/LookupTable.hpp>
+#include <cstring>
 
 namespace OpenLoco::Ui::Windows::ToolbarTop
 {
@@ -71,6 +81,37 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         vehicles_menu,
         stations_menu,
         towns_menu,
+        mobile_settings,
+        mobile_companies,
+        mobile_messages,
+        mobile_pause,
+        mobile_build,
+        mobile_cancel,
+        mobile_status,
+        mobile_speed,
+        mobile_map,
+        mobile_rotate_left,
+        mobile_charts,
+        mobile_profile,
+        mobile_balance,
+        mobile_date,
+        mobile_terrain_clear,
+        mobile_terrain_land,
+        mobile_terrain_water,
+        mobile_terrain_trees,
+        mobile_remove,
+        mobile_raise,
+        mobile_lower,
+        mobile_area_less,
+        mobile_area_more,
+        mobile_corner_top,
+        mobile_corner_right,
+        mobile_corner_bottom,
+        mobile_corner_left,
+        mobile_corner_all,
+        mobile_airports,
+        mobile_ports,
+        mobile_industries,
     };
 
     namespace Widx
@@ -114,7 +155,38 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
 
         Widgets::ImageButtonAlt(Widx::kVehiclesMenu, { 490, 0 }, { 30, 28 }, WindowColour::quaternary),
         Widgets::ImageButtonAlt(Widx::kStationsMenu, { 520, 0 }, { 30, 28 }, WindowColour::quaternary),
-        Widgets::ImageButtonAlt(Widx::kTownsMenu, { 460, 0 }, { 30, 28 }, WindowColour::quaternary)
+        Widgets::ImageButtonAlt(Widx::kTownsMenu, { 460, 0 }, { 30, 28 }, WindowColour::quaternary),
+        Widgets::Button(WidgetId{ "mobile_settings" }, { 0, 0 }, { 80, 56 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_companies" }, { 0, 0 }, { 80, 56 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_messages" }, { 0, 0 }, { 80, 56 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_pause" }, { 0, 0 }, { 80, 56 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_build" }, { 0, 0 }, { 80, 56 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_cancel" }, { 0, 0 }, { 80, 56 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_status" }, { 0, 0 }, { 80, 56 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_speed" }, { 0, 0 }, { 80, 44 }, WindowColour::primary, StringIds::empty, StringIds::tooltip_speed_fast_forward),
+        Widgets::Button(WidgetId{ "mobile_map" }, { 0, 0 }, { 64, 64 }, WindowColour::primary, StringIds::empty, StringIds::menu_map),
+        Widgets::Button(WidgetId{ "mobile_rotate_left" }, { 0, 0 }, { 44, 64 }, WindowColour::primary, StringIds::empty, StringIds::menu_rotate_anti_clockwise),
+        Widgets::Button(WidgetId{ "mobile_charts" }, { 0, 0 }, { 64, 64 }, WindowColour::primary, StringIds::empty, StringIds::tab_company_performance),
+        Widgets::Button(WidgetId{ "mobile_profile" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty, StringIds::mobile_companies),
+        Widgets::Button(WidgetId{ "mobile_balance" }, { 0, 0 }, { 130, 44 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_date" }, { 0, 0 }, { 132, 44 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_terrain_clear" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_terrain_land" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_terrain_water" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_terrain_trees" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_remove" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_raise" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_lower" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_area_less" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_area_more" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_corner_top" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_corner_right" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_corner_bottom" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_corner_left" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_corner_all" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_airports" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_ports" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty),
+        Widgets::Button(WidgetId{ "mobile_industries" }, { 0, 0 }, { 60, 60 }, WindowColour::primary, StringIds::empty)
 
     );
 
@@ -1009,6 +1081,12 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
             ddIndex++;
         }
 
+        if (Ui::isMobileUi())
+        {
+            Dropdown::add(ddIndex, StringIds::menu_sprite_stringid_construction, { interface->img + InterfaceSkin::ImageIds::toolbar_menu_industries, StringIds::menu_industries });
+            Dropdown::setMenuOption(ddIndex++, 2);
+        }
+
         if (ddIndex == 0)
         {
             return;
@@ -1042,6 +1120,18 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         else if (_defaultPortObjectId == 1)
         {
             Construction::openWithFlags(1U << 30);
+        }
+        else if (_defaultPortObjectId == 2 && Ui::isMobileUi())
+        {
+            auto* window = IndustryList::open();
+            for (size_t i = 0; i < window->widgets.size(); ++i)
+            {
+                if (window->widgets[i].id == WidgetId{ "tab_new_industry" })
+                {
+                    window->callOnMouseUp(static_cast<WidgetIndex_t>(i), window->widgets[i].id);
+                    break;
+                }
+            }
         }
     }
 
@@ -1261,8 +1351,278 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
     }
 
     // 0x0043A071
+    static bool hasFloatingPanel()
+    {
+        for (size_t i = 0; i < WindowManager::count(); ++i)
+        {
+            const auto* window = WindowManager::get(i);
+            if (!window->hasFlags(WindowFlags::stickToBack) && !window->hasFlags(WindowFlags::stickToFront))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static void onMouseUp([[maybe_unused]] Window& self, WidgetIndex_t widgetIndex, [[maybe_unused]] const WidgetId id)
+    {
+        if (Ui::isMobileUi() && widgetIndex >= widx::mobile_settings)
+        {
+            if (widgetIndex >= widx::mobile_terrain_clear && widgetIndex <= widx::mobile_terrain_trees)
+            {
+                if (auto* terrain = WindowManager::find(WindowType::terraform))
+                {
+                    const auto tab = static_cast<WidgetIndex_t>(4 + widgetIndex - widx::mobile_terrain_clear);
+                    terrain->callOnMouseUp(tab, terrain->widgets[tab].id);
+                    terrain = WindowManager::find(WindowType::terraform);
+                    if (terrain)
+                    {
+                        terrain->x = 132;
+                        terrain->y = 52;
+                    }
+                }
+                return;
+            }
+            switch (widgetIndex)
+            {
+                case widx::mobile_airports:
+                case widx::mobile_ports:
+                    WindowManager::close(WindowType::industryList);
+                    Construction::openWithFlags(widgetIndex == widx::mobile_airports ? 1U << 31 : 1U << 30);
+                    break;
+                case widx::mobile_industries:
+                {
+                    ToolManager::toolCancel();
+                    WindowManager::close(WindowType::construction);
+                    auto* industry = IndustryList::open();
+                    for (size_t i = 0; i < industry->widgets.size(); ++i)
+                    {
+                        if (industry->widgets[i].id == WidgetId("tab_new_industry"))
+                        {
+                            industry->callOnMouseUp(static_cast<WidgetIndex_t>(i), industry->widgets[i].id);
+                            break;
+                        }
+                    }
+                    break;
+                }
+                case widx::mobile_settings: Options::open(); break;
+                case widx::mobile_companies:
+                    if (const auto* window = WindowManager::find(WindowType::companyList); window && window->currentTab == 0)
+                    {
+                        WindowManager::close(WindowType::companyList);
+                    }
+                    else
+                    {
+                        CompanyList::open();
+                    }
+                    break;
+                case widx::mobile_messages:
+                    if (WindowManager::find(WindowType::messages))
+                    {
+                        WindowManager::close(WindowType::messages);
+                    }
+                    else
+                    {
+                        MessageWindow::open();
+                    }
+                    break;
+                case widx::mobile_map:
+                    if (WindowManager::find(WindowType::map))
+                    {
+                        WindowManager::close(WindowType::map);
+                    }
+                    else
+                    {
+                        MapWindow::open();
+                    }
+                    break;
+                case widx::mobile_rotate_left:
+                    if (auto* main = WindowManager::getMainWindow())
+                    {
+                        main->viewportRotateLeft();
+                    }
+                    break;
+                case widx::mobile_charts:
+                    if (const auto* window = WindowManager::find(WindowType::companyList); window && window->currentTab != 0)
+                    {
+                        WindowManager::close(WindowType::companyList);
+                    }
+                    else
+                    {
+                        CompanyList::openPerformanceIndexes();
+                    }
+                    break;
+                case widx::mobile_profile:
+                    if (WindowManager::find(WindowType::company, enumValue(CompanyManager::getControllingId())))
+                    {
+                        WindowManager::close(WindowType::company, enumValue(CompanyManager::getControllingId()));
+                    }
+                    else
+                    {
+                        CompanyWindow::open(CompanyManager::getControllingId());
+                    }
+                    break;
+                case widx::mobile_balance: CompanyWindow::openFinances(CompanyManager::getControllingId()); break;
+                case widx::mobile_date: CompanyWindow::openChallenge(CompanyManager::getControllingId()); break;
+                case widx::mobile_pause: GameCommands::doCommand(GameCommands::PauseGameArgs{}, GameCommands::Flags::apply); break;
+                case widx::mobile_speed:
+                {
+                    const auto current = SceneManager::getGameSpeed();
+                    const auto next = current == GameSpeed::Normal ? GameSpeed::FastForward : current == GameSpeed::FastForward ? GameSpeed::ExtraFastForward
+                                                                                                                                : GameSpeed::Normal;
+                    GameCommands::doCommand(GameCommands::SetGameSpeedArgs{ next }, GameCommands::Flags::apply);
+                    break;
+                }
+                case widx::mobile_build:
+                    if (const auto* terrain = WindowManager::find(WindowType::terraform); terrain && terrain->currentTab == 0 && ToolManager::isToolActive(WindowType::terraform))
+                    {
+                        Terraform::mobileAdjust(true);
+                        break;
+                    }
+                    if (Ui::hasTouchBuildPreview())
+                    {
+                        Ui::requestTouchBuild();
+                    }
+                    else if (auto* construction = WindowManager::find(WindowType::construction))
+                    {
+                        if (construction->currentTab == 0 && !Input::hasFlag(Input::Flags::toolActive))
+                        {
+                            Construction::Construction::buildAtCurrentPos(*construction);
+                        }
+                    }
+                    break;
+                case widx::mobile_cancel:
+                    if (WindowManager::find(WindowType::construction))
+                    {
+                        ToolManager::toolCancel();
+                        WindowManager::close(WindowType::construction);
+                    }
+                    else if (!hasFloatingPanel() && SceneManager::isPaused())
+                    {
+                        GameCommands::doCommand(GameCommands::PauseGameArgs{}, GameCommands::Flags::apply);
+                    }
+                    else
+                    {
+                        WindowManager::closeTopmost();
+                    }
+                    break;
+                case widx::mobile_status: CompanyWindow::open(CompanyManager::getControllingId()); break;
+                case widx::mobile_remove:
+                    if (auto* window = WindowManager::find(WindowType::construction); window && window->currentTab == 0 && !Input::hasFlag(Input::Flags::toolActive))
+                    {
+                        Construction::Construction::removeAtCurrentPos(*window);
+                    }
+                    break;
+                case widx::mobile_raise: Terraform::mobileAdjust(true); break;
+                case widx::mobile_lower: Terraform::mobileAdjust(false); break;
+                case widx::mobile_area_less: Terraform::mobileResizeArea(-1); break;
+                case widx::mobile_area_more: Terraform::mobileResizeArea(1); break;
+                case widx::mobile_corner_top: Terraform::mobileSetCorner(0); break;
+                case widx::mobile_corner_right: Terraform::mobileSetCorner(1); break;
+                case widx::mobile_corner_bottom: Terraform::mobileSetCorner(2); break;
+                case widx::mobile_corner_left: Terraform::mobileSetCorner(3); break;
+                case widx::mobile_corner_all: Terraform::mobileSetCorner(-1); break;
+            }
+            return;
+        }
+    }
+
     static void onMouseDown(Window& self, WidgetIndex_t widgetIndex, const WidgetId id)
     {
+        if (Ui::isMobileUi())
+        {
+            if (widgetIndex == widx::port_menu)
+            {
+                self.mobilePage ^= 1;
+                ToolManager::toolCancel();
+                WindowManager::close(WindowType::construction);
+                WindowManager::close(WindowType::terraform);
+                if (const auto* industry = WindowManager::find(WindowType::industryList); industry && industry->currentTab == 1)
+                {
+                    WindowManager::close(WindowType::industryList);
+                }
+                return;
+            }
+            if (widgetIndex == widx::road_menu || widgetIndex == widx::railroad_menu || widgetIndex == widx::terraform_menu)
+            {
+                self.mobilePage = 0;
+                if (widgetIndex != widx::terraform_menu)
+                {
+                    WindowManager::close(WindowType::terraform);
+                }
+                if (const auto* industry = WindowManager::find(WindowType::industryList); industry && industry->currentTab == 1)
+                {
+                    WindowManager::close(WindowType::industryList);
+                }
+                if (widgetIndex == widx::terraform_menu)
+                {
+                    WindowManager::close(WindowType::construction);
+                }
+                if (widgetIndex == widx::road_menu || widgetIndex == widx::railroad_menu)
+                {
+                    if (auto* toolbar = WindowManager::find(WindowType::topToolbar))
+                    {
+                        if (widgetIndex == widx::road_menu)
+                        {
+                            roadMenuMouseDown(*toolbar, widgetIndex);
+                        }
+                        else
+                        {
+                            railroadMenuMouseDown(*toolbar, widgetIndex);
+                        }
+                    }
+                    return;
+                }
+            }
+            switch (widgetIndex)
+            {
+                case widx::vehicles_menu:
+                    if (WindowManager::find(WindowType::vehicleList))
+                    {
+                        WindowManager::close(WindowType::vehicleList);
+                    }
+                    else
+                    {
+                        VehicleList::open(CompanyManager::getControllingId(), getGameState().lastVehicleType);
+                    }
+                    return;
+                case widx::stations_menu:
+                    if (WindowManager::find(WindowType::stationList))
+                    {
+                        WindowManager::close(WindowType::stationList);
+                    }
+                    else
+                    {
+                        StationList::open(CompanyManager::getControllingId(), 0);
+                    }
+                    return;
+                case widx::build_vehicles_menu: BuildVehicle::openByType(getGameState().defaultBuildVehicleType); return;
+                case widx::terraform_menu:
+                    if (WindowManager::find(WindowType::terraform))
+                    {
+                        ToolManager::toolCancel();
+                        WindowManager::close(WindowType::terraform);
+                        return;
+                    }
+                    Terraform::openClearArea();
+                    if (auto* terrain = WindowManager::find(WindowType::terraform))
+                    {
+                        terrain->x = 132;
+                        terrain->y = 52;
+                    }
+                    return;
+                case widx::rotate_menu:
+                    if (auto* main = WindowManager::getMainWindow())
+                    {
+                        main->viewportRotateRight();
+                    }
+                    return;
+            }
+        }
+        if (widgetIndex >= widx::mobile_settings)
+        {
+            return;
+        }
         switch (id)
         {
             case Widx::kLoadsaveMenu:
@@ -1329,6 +1689,10 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
 
     static void onMouseHover(Window& self, WidgetIndex_t widgetIndex, const WidgetId id)
     {
+        if (Ui::isMobileUi())
+        {
+            return;
+        }
         if (Config::get().toolbarAutoMenu)
         {
             onMouseDown(self, widgetIndex, id);
@@ -1500,9 +1864,252 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         }
     }
 
+    static void drawMobileHud(Window& self, Gfx::DrawingContext& ctx)
+    {
+        auto tr = Gfx::TextRenderer(ctx);
+        tr.setCurrentFont(Gfx::Font::large);
+        const auto* skin = ObjectManager::get<InterfaceSkinObject>();
+        const auto* company = CompanyManager::get(CompanyManager::getControllingId());
+        const auto companyColour = CompanyManager::getPlayerCompanyColour();
+        const auto* constructionPanel = WindowManager::find(WindowType::construction);
+        const auto* terrainPanel = WindowManager::find(WindowType::terraform);
+        const auto* companiesPanel = WindowManager::find(WindowType::companyList);
+        const auto* industryPanel = WindowManager::find(WindowType::industryList);
+        int category = -1;
+        if (constructionPanel)
+        {
+            const auto& state = Construction::getConstructionState();
+            category = (state.byte_1136063 & 0xC0) != 0 ? widx::port_menu : (state.trackType & 0x80) != 0 ? widx::road_menu
+                                                                                                          : widx::railroad_menu;
+        }
+        if (terrainPanel)
+        {
+            category = widx::terraform_menu;
+        }
+        if (industryPanel && industryPanel->currentTab == 1 || self.mobilePage == 1)
+        {
+            category = widx::port_menu;
+        }
+        if (WindowManager::find(WindowType::buildVehicle))
+        {
+            category = widx::build_vehicles_menu;
+        }
+        auto icon = [&](int index, uint32_t image) {
+            const auto& widget = self.widgets[index];
+            if (widget.hidden)
+            {
+                return;
+            }
+            MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, image, widget.width() - 6, widget.height() - 6);
+        };
+        for (size_t i = 0; i < self.widgets.size(); ++i)
+        {
+            const auto& widget = self.widgets[i];
+            if (widget.hidden)
+            {
+                continue;
+            }
+            const bool disabled = (self.disabledWidgets & (1ULL << i)) != 0;
+            auto colour = disabled ? Colour::grey : i == widx::mobile_build ? Colour::darkYellow
+                                                                            : Colour::grey;
+            if (i == widx::mobile_status || i == widx::mobile_balance || i == widx::mobile_date)
+            {
+                colour = Colour::black;
+            }
+            if (i == widx::mobile_status || i == widx::mobile_balance || i == widx::mobile_date)
+            {
+                ctx.fillRectInset(widget.left, widget.top, widget.right, widget.bottom, colour, Gfx::RectInsetFlags::none);
+            }
+            else
+            {
+                const bool selected = static_cast<int>(i) == category
+                    || i == widx::vehicles_menu && WindowManager::find(WindowType::vehicleList)
+                    || i == widx::stations_menu && WindowManager::find(WindowType::stationList)
+                    || i == widx::mobile_messages && WindowManager::find(WindowType::messages)
+                    || i == widx::mobile_companies && companiesPanel && companiesPanel->currentTab == 0
+                    || i == widx::mobile_charts && companiesPanel && companiesPanel->currentTab != 0
+                    || terrainPanel && i >= widx::mobile_terrain_clear && i <= widx::mobile_terrain_trees && i - widx::mobile_terrain_clear == terrainPanel->currentTab;
+                MobileTheme::button(ctx, widget, selected, disabled);
+            }
+        }
+        if (category >= 0)
+        {
+            const auto label = category == widx::railroad_menu ? StringIds::mobile_track_building : category == widx::road_menu ? StringIds::mobile_road_building
+                : category == widx::terraform_menu                                                                              ? StringIds::mobile_terraform_title
+                : category == widx::port_menu                                                                                   ? StringIds::mobile_construction_title
+                                                                                                                                : StringIds::mobile_purchase_title;
+            MobileTheme::panel(ctx, 32, self.height - 100, 268, 36, label);
+        }
+
+        const auto& profile = self.widgets[widx::mobile_profile];
+        const auto* competitor = ObjectManager::get<CompetitorObject>(company->competitorId);
+        MobileTheme::sprite(ctx, { profile.midX(), profile.midY() }, Gfx::recolour(competitor->images[enumValue(company->ownerEmotion)], companyColour));
+
+        const auto& status = self.widgets[widx::mobile_status];
+        const int nameWidth = status.width() * 44 / 100;
+        const int performanceWidth = status.width() * 22 / 100;
+        FormatArguments name{};
+        name.push(company->name);
+        MobileTheme::text(ctx, { status.left + 5, 12 }, nameWidth - 8, company->name);
+        auto performanceString = StringIds::player_info_performance;
+        if ((company->challengeFlags & CompanyFlags::increasedPerformance) != CompanyFlags::none)
+        {
+            MobileTheme::sprite(ctx, { status.left + nameWidth + performanceWidth - 12, 22 }, ImageIds::inline_green_up_arrow, 18, 18);
+        }
+        else if ((company->challengeFlags & CompanyFlags::decreasedPerformance) != CompanyFlags::none)
+        {
+            MobileTheme::sprite(ctx, { status.left + nameWidth + performanceWidth - 12, 22 }, ImageIds::inline_red_down_arrow, 18, 18);
+        }
+        FormatArguments performance{};
+        performance.push(company->performanceIndex);
+        MobileTheme::text(ctx, { status.left + nameWidth, 12 }, performanceWidth, performanceString, performance, Colour::yellow);
+        const auto rating = getCorporateRatingAsStringId(static_cast<CorporateRating>(std::clamp<int>(company->performanceIndex / 100, 0, 9)));
+        MobileTheme::text(ctx, { status.left + nameWidth + performanceWidth, 12 }, status.width() - nameWidth - performanceWidth - 5, rating);
+
+        const auto& balance = self.widgets[widx::mobile_balance];
+        FormatArguments cash{};
+        cash.push(company->cash.var_00);
+        cash.push(company->cash.var_04);
+        MobileTheme::text(ctx, { balance.left + 6, 12 }, balance.width() - 12, StringIds::player_info_company_value, cash, Colour::yellow);
+        const auto& dateWidget = self.widgets[widx::mobile_date];
+        FormatArguments date{};
+        const auto today = getCurrentDate();
+        date.push<uint16_t>(today.day);
+        date.push<StringId>(StringIds::month_short_january + enumValue(today.month));
+        date.push<uint16_t>(today.year);
+        MobileTheme::text(ctx, { dateWidget.left + 6, 12 }, dateWidget.width() - 12, StringIds::mobile_short_date, date);
+        icon(widx::mobile_pause, SceneManager::isPaused() ? ImageIds::speed_normal : ImageIds::speed_pause);
+        const char* speeds[] = { "1x", "2x", "3x" };
+        auto* speedText = StringManager::getBufferString(StringIds::buffer_2039);
+        std::strcpy(speedText, speeds[std::clamp<int>(static_cast<int>(SceneManager::getGameSpeed()), 0, 2)]);
+        const auto& speed = self.widgets[widx::mobile_speed];
+        tr.drawStringCentred({ speed.midX(), 16 }, Colour::yellow, StringIds::buffer_2039);
+
+        icon(widx::mobile_airports, skin->img + InterfaceSkin::ImageIds::toolbar_menu_airport);
+        icon(widx::mobile_ports, skin->img + InterfaceSkin::ImageIds::toolbar_menu_ship_port);
+        icon(widx::mobile_industries, skin->img + InterfaceSkin::ImageIds::toolbar_menu_industries);
+        icon(widx::mobile_map, ImageIds::tab_globe_0 + WindowManager::getCurrentRotation() * 8);
+        icon(widx::mobile_rotate_left, skin->img + InterfaceSkin::ImageIds::toolbar_menu_rotate_anti_clockwise);
+        icon(widx::rotate_menu, skin->img + InterfaceSkin::ImageIds::toolbar_menu_rotate_clockwise);
+        icon(widx::vehicles_menu, Gfx::recolour(skin->img + InterfaceSkin::ImageIds::vehicle_trucks_frame_0, companyColour));
+        icon(widx::stations_menu, skin->img + InterfaceSkin::ImageIds::toolbar_stations);
+        icon(widx::mobile_companies, skin->img + InterfaceSkin::ImageIds::tab_companies);
+        icon(widx::mobile_messages, skin->img + InterfaceSkin::ImageIds::tab_messages);
+        const auto& charts = self.widgets[widx::mobile_charts];
+        const int chartX = charts.midX() - 20, chartY = charts.midY() - 15;
+        ctx.drawLine({ chartX, chartY }, { chartX, chartY + 30 }, Colours::getShade(Colour::black, 7));
+        ctx.drawLine({ chartX, chartY + 30 }, { chartX + 40, chartY + 30 }, Colours::getShade(Colour::black, 7));
+        ctx.drawLine({ chartX, chartY + 25 }, { chartX + 18, chartY + 5 }, Colours::getShade(Colour::green, 7));
+        ctx.drawLine({ chartX + 18, chartY + 5 }, { chartX + 40, chartY + 12 }, Colours::getShade(Colour::green, 7));
+        ctx.drawLine({ chartX, chartY + 10 }, { chartX + 18, chartY + 22 }, Colours::getShade(Colour::red, 7));
+        ctx.drawLine({ chartX + 18, chartY + 22 }, { chartX + 40, chartY + 2 }, Colours::getShade(Colour::red, 7));
+        icon(widx::build_vehicles_menu, Gfx::recolour(skin->img + InterfaceSkin::ImageIds::toolbar_build_vehicle_truck, companyColour));
+        icon(widx::port_menu, skin->img + InterfaceSkin::ImageIds::toolbar_industries);
+        icon(widx::terraform_menu, skin->img + InterfaceSkin::ImageIds::toolbar_terraform);
+        if (WindowManager::find(WindowType::terraform))
+        {
+            icon(widx::mobile_terrain_clear, skin->img + InterfaceSkin::ImageIds::toolbar_menu_bulldozer);
+            icon(widx::mobile_terrain_land, skin->img + InterfaceSkin::ImageIds::toolbar_terraform);
+            const auto* water = ObjectManager::get<WaterObject>();
+            icon(widx::mobile_terrain_water, water->image + Water::ImageIds::kToolbarTerraformWater);
+            icon(widx::mobile_terrain_trees, skin->img + InterfaceSkin::ImageIds::toolbar_menu_plant_trees);
+        }
+        const auto trackIcon = [&](int widgetIndex, uint8_t object) {
+            if (self.widgets[widgetIndex].hidden || object == 0xFF)
+            {
+                return;
+            }
+            if (object & 0x80)
+            {
+                const auto* obj = ObjectManager::get<RoadObject>(object & 0x7F);
+                if (obj)
+                {
+                    icon(widgetIndex, Gfx::recolour(obj->image, companyColour));
+                }
+            }
+            else
+            {
+                const auto* obj = ObjectManager::get<TrackObject>(object);
+                if (obj)
+                {
+                    icon(widgetIndex, Gfx::recolour(obj->image + TrackObj::ImageIds::kUiPreviewImage0, companyColour));
+                }
+            }
+        };
+        trackIcon(widx::road_menu, getGameState().defaultRoadObjectId);
+        trackIcon(widx::railroad_menu, getGameState().defaultRailroadObjectId);
+        for (const auto index : { widx::mobile_settings, widx::loadsave_menu, widx::audio_menu, widx::view_menu, widx::mobile_cancel, widx::mobile_build })
+        {
+            const auto& widget = self.widgets[index];
+            if (widget.hidden)
+            {
+                continue;
+            }
+            if (index == widx::mobile_build)
+            {
+                continue;
+            }
+            const auto label = index == widx::mobile_settings ? StringIds::mobile_settings : index == widx::loadsave_menu ? StringIds::mobile_menu
+                : index == widx::audio_menu                                                                               ? StringIds::mobile_audio
+                : index == widx::view_menu                                                                                ? StringIds::mobile_view
+                : index == widx::mobile_build                                                                             ? StringIds::mobile_build
+                                                                                                                          : StringIds::label_button_cancel;
+            tr.drawStringCentredClipped({ widget.midX(), widget.midY() - 5 }, widget.width() - 4, Colour::white, label);
+        }
+        for (const auto index : { widx::mobile_build, widx::mobile_remove, widx::mobile_raise, widx::mobile_lower, widx::mobile_area_less, widx::mobile_area_more, widx::mobile_corner_top, widx::mobile_corner_right, widx::mobile_corner_bottom, widx::mobile_corner_left, widx::mobile_corner_all })
+        {
+            const auto& widget = self.widgets[index];
+            if (widget.hidden)
+            {
+                continue;
+            }
+            if (index >= widx::mobile_corner_top && index <= widx::mobile_corner_all)
+            {
+                const int corner = index == widx::mobile_corner_all ? -1 : index - widx::mobile_corner_top;
+                MobileTheme::diamond(ctx, { widget.midX(), widget.midY() }, 20, Colour::grey);
+                MobileTheme::diamond(ctx, { widget.midX(), widget.midY() }, 13, Terraform::mobileCorner() == corner ? Colour::white : Colour::yellow);
+                continue;
+            }
+            if (index == widx::mobile_raise || index == widx::mobile_lower)
+            {
+                MobileTheme::verticalArrow(ctx, { widget.midX(), widget.midY() }, index == widx::mobile_raise, Colour::yellow);
+                continue;
+            }
+            MobileTheme::plusMinus(ctx, { widget.midX(), widget.midY() }, index == widx::mobile_build || index == widx::mobile_area_more, !self.isDisabled(index));
+        }
+        if (const auto* terrain = WindowManager::find(WindowType::terraform); terrain && terrain->currentTab <= 2)
+        {
+            FormatArguments size{};
+            size.push<uint16_t>(Terraform::mobileAreaSize());
+            MobileTheme::text(ctx, { self.width - 142, self.height - (terrain->currentTab == 1 ? 236 : 172) }, 60, StringIds::uint16_raw, size, Colour::yellow);
+        }
+        if (const auto* construction = WindowManager::find(WindowType::construction))
+        {
+            const auto& state = Construction::getConstructionState();
+            const auto cost = construction->currentTab == 1 ? state.stationCost : construction->currentTab == 2 ? state.signalCost
+                : construction->currentTab == 3                                                                 ? state.modCost
+                                                                                                                : state.trackCost;
+
+            if (cost != GameCommands::kFailure)
+            {
+                FormatArguments args{};
+                args.push(cost);
+                if (construction->currentTab == 0)
+                {
+                    MobileTheme::text(ctx, { self.width - 180, self.height - 172 }, 84, StringIds::company_current_loan_value, args, Colour::yellow);
+                }
+            }
+        }
+    }
+
     // 0x00439DE4
     static void draw(Window& self, Gfx::DrawingContext& drawingCtx)
     {
+        if (Ui::isMobileUi() && SceneManager::isPlayMode())
+        {
+            drawMobileHud(self, drawingCtx);
+            return;
+        }
         // Draw widgets.
         self.draw(drawingCtx);
 
@@ -1550,6 +2157,10 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
     static void onTick([[maybe_unused]] Window& self)
     {
         _zoomTicks++;
+        if (Ui::isMobileUi())
+        {
+            self.invalidate();
+        }
     }
 
     // 0x0043A17E
@@ -1661,6 +2272,20 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
     // 0x00439BCB
     static void prepareDraw(Window& self)
     {
+        // Restore Classic geometry before applying either profile. This keeps
+        // the existing toolbar independent of Mobile's full-screen hit regions.
+        for (size_t i = 0; i < _widgets.size(); ++i)
+        {
+            self.widgets[i].left = _widgets[i].left;
+            self.widgets[i].right = _widgets[i].right;
+            self.widgets[i].top = _widgets[i].top;
+            self.widgets[i].bottom = _widgets[i].bottom;
+            if (i >= widx::mobile_settings)
+            {
+                self.widgets[i].hidden = true;
+            }
+        }
+        self.height = 28;
         // Hide buttons while in editor
         const bool isEditor = SceneManager::isEditorMode();
         const bool isLandscapeEditor = EditorController::getCurrentStep() == EditorController::Step::landscapeEditor;
@@ -1756,9 +2381,161 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         {
             justifyToolbar(self);
         }
+        if (Ui::isMobileUi() && SceneManager::isPlayMode())
+        {
+            self.width = Ui::width();
+            self.height = Ui::height();
+            auto place = [&](int index, int x, int y, int width = 80, int height = 56) {
+                auto& widget = self.widgets[index];
+                widget.left = x;
+                widget.right = x + width - 1;
+                widget.top = y;
+                widget.bottom = y + height - 1;
+                widget.hidden = false;
+            };
+            for (auto& widget : self.widgets)
+            {
+                widget.hidden = true;
+            }
+            place(widx::mobile_profile, 0, 0, 60, 60);
+            place(widx::mobile_status, 60, 0, self.width - 464, 44);
+            place(widx::mobile_balance, self.width - 404, 0, 180, 44);
+            place(widx::mobile_pause, self.width - 224, 0, 44, 44);
+            place(widx::mobile_date, self.width - 180, 0, 132, 44);
+            place(widx::mobile_speed, self.width - 48, 0, 48, 44);
+            place(widx::mobile_map, self.width - 112, 52, 64, 64);
+            place(widx::mobile_rotate_left, self.width - 160, 62, 44, 44);
+            place(widx::rotate_menu, self.width - 44, 62, 44, 44);
+            int y = 64;
+            for (auto index : { widx::vehicles_menu, widx::stations_menu, widx::mobile_companies, widx::mobile_messages, widx::mobile_charts })
+            {
+                place(index, 0, y, 60, 60);
+                y += 64;
+            }
+            int x = 0;
+            for (auto index : { widx::build_vehicles_menu, widx::road_menu, widx::railroad_menu, widx::port_menu, widx::terraform_menu })
+            {
+                const bool available = index != widx::road_menu && index != widx::railroad_menu
+                    || (index == widx::road_menu ? getGameState().defaultRoadObjectId : getGameState().defaultRailroadObjectId) != 0xFF;
+                if (available)
+                {
+                    place(index, x, self.height - 60, 64, 60);
+                }
+                x += 68;
+            }
+            if (SceneManager::isPaused() && !hasFloatingPanel())
+            {
+                int menuY = self.height - 320;
+                for (auto index : { widx::view_menu, widx::audio_menu, widx::mobile_settings, widx::loadsave_menu })
+                {
+                    place(index, self.width - 80, menuY, 80, 56);
+                    menuY += 60;
+                }
+            }
+            if (self.mobilePage == 1)
+            {
+                for (int i = 0; i < 3; ++i)
+                {
+                    place(widx::mobile_airports + i, 4, self.height - 320 + i * 64, 60, 60);
+                }
+                self.widgets[widx::mobile_airports].hidden = getGameState().lastAirport == 0xFF;
+                self.widgets[widx::mobile_ports].hidden = getGameState().lastShipPort == 0xFF;
+            }
+            if (WindowManager::find(WindowType::terraform))
+            {
+                for (int i = 0; i < 4; ++i)
+                {
+                    place(widx::mobile_terrain_clear + i, 4, self.height - 392 + i * 64, 60, 60);
+                }
+            }
+            if (WindowManager::find(WindowType::construction) || WindowManager::find(WindowType::terraform))
+            {
+                for (const int index : { widx::mobile_companies, widx::mobile_messages, widx::mobile_charts })
+                {
+                    self.widgets[index].hidden = true;
+                }
+            }
+            // A wide native panel must own its own close button. Hide the
+            // compass while such a panel occupies that corner, rather than
+            // letting a close tap rotate the map behind it.
+            for (size_t i = 0; i < WindowManager::count(); ++i)
+            {
+                const auto* panel = WindowManager::get(i);
+                if (!panel->hasFlags(WindowFlags::stickToBack) && !panel->hasFlags(WindowFlags::stickToFront)
+                    && panel->type != WindowType::construction && panel->type != WindowType::terraform
+                    && panel->x + panel->width > self.width - 160 && panel->y < 120)
+                {
+                    for (const int index : { widx::mobile_map, widx::mobile_rotate_left, widx::rotate_menu })
+                    {
+                        self.widgets[index].hidden = true;
+                    }
+                    break;
+                }
+            }
+            if (WindowManager::find(WindowType::construction) != nullptr)
+            {
+                place(widx::mobile_build, self.width - 170, self.height - 62);
+                place(widx::mobile_cancel, self.width - 86, self.height - 62);
+                const auto* construction = WindowManager::find(WindowType::construction);
+                const bool connectedTrack = construction->currentTab == 0 && !Input::hasFlag(Input::Flags::toolActive)
+                    && Construction::getConstructionState().trackCost != GameCommands::kFailure;
+                self.disabledWidgets &= ~(1ULL << widx::mobile_build);
+                if (!Ui::hasTouchBuildPreview() && !connectedTrack)
+                {
+                    self.disabledWidgets |= 1ULL << widx::mobile_build;
+                }
+                if (construction->currentTab == 0)
+                {
+                    const int extraRows = std::max(0, construction->rowHeight - 1) * 64;
+                    place(widx::mobile_remove, self.width - 244, self.height - 194 - extraRows, 60, 60);
+                    place(widx::mobile_build, self.width - 92, self.height - 194 - extraRows, 60, 60);
+                    place(widx::mobile_cancel, self.width - 86, 124, 72, 56);
+                }
+            }
+            else if (hasFloatingPanel() || SceneManager::isPaused())
+            {
+                place(widx::mobile_cancel, self.width - 86, self.height - 62);
+            }
+            const auto* activeTool = ToolManager::toolGetActiveWindow();
+            if (activeTool && (activeTool->type == WindowType::terraform || activeTool->type == WindowType::industryList || activeTool->type == WindowType::company || activeTool->type == WindowType::vehicle))
+            {
+                self.widgets[widx::mobile_cancel].hidden = true;
+                place(widx::mobile_build, self.width - 80, self.height - 60, 72, 56);
+                self.disabledWidgets &= ~(1ULL << widx::mobile_build);
+                if (!Ui::hasTouchBuildPreview())
+                {
+                    self.disabledWidgets |= 1ULL << widx::mobile_build;
+                }
+                if (activeTool->type == WindowType::terraform && activeTool->currentTab <= 2)
+                {
+                    place(widx::mobile_area_less, self.width - 212, self.height - 188, 60, 56);
+                    place(widx::mobile_area_more, self.width - 80, self.height - 188, 60, 56);
+                    const bool paint = activeTool->currentTab == 1 && activeTool->widgets[ToolManager::getToolWidgetIndex()].id == WidgetId("paint_mode");
+                    if (activeTool->currentTab != 0 && !paint)
+                    {
+                        self.widgets[widx::mobile_build].hidden = true;
+                        place(widx::mobile_raise, self.width - 80, self.height - 124, 60, 56);
+                        place(widx::mobile_lower, self.width - 80, self.height - 60, 60, 56);
+                    }
+                    if (activeTool->currentTab == 1 && !paint)
+                    {
+                        place(widx::mobile_corner_top, self.width - 144, self.height - 188, 56, 56);
+                        place(widx::mobile_corner_right, self.width - 80, self.height - 124, 56, 56);
+                        place(widx::mobile_corner_bottom, self.width - 144, self.height - 60, 56, 56);
+                        place(widx::mobile_corner_left, self.width - 208, self.height - 124, 56, 56);
+                        place(widx::mobile_corner_all, self.width - 144, self.height - 124, 56, 56);
+                        place(widx::mobile_raise, self.width - 80, self.height - 188, 56, 56);
+                        place(widx::mobile_lower, self.width - 80, self.height - 60, 56, 56);
+                        place(widx::mobile_area_less, self.width - 208, self.height - 252, 56, 56);
+                        place(widx::mobile_area_more, self.width - 80, self.height - 252, 56, 56);
+                    }
+                }
+            }
+        }
     }
 
     static constexpr WindowEventList kEvents = {
+        .onMouseUp = onMouseUp,
         .onResize = onResize,
         .onMouseHover = onMouseHover,
         .onMouseDown = onMouseDown,

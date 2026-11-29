@@ -519,6 +519,12 @@ namespace OpenLoco::Ui::WindowManager
         origin.x = std::clamp<decltype(origin.x)>(origin.x, 0, std::max(0, Ui::width() - size.width));
         origin.y = std::clamp<decltype(origin.y)>(origin.y, 28, std::max(28, Ui::height() - size.height));
 
+        if (Ui::isMobileUi() && SceneManager::isPlayMode())
+        {
+            origin.x = std::clamp<int>(origin.x, 90, std::max(90, Ui::width() - 90 - size.width));
+            origin.y = std::clamp<int>(origin.y, 50, std::max(50, Ui::height() - 66 - size.height));
+        }
+
         return createWindow(type, origin, size, flags, events);
     }
 
@@ -725,6 +731,12 @@ namespace OpenLoco::Ui::WindowManager
         WindowFlags flags,
         const WindowEventList& events)
     {
+        if (Ui::isMobileUi() && SceneManager::isPlayMode()
+            && (flags & (WindowFlags::stickToBack | WindowFlags::stickToFront)) == WindowFlags::none)
+        {
+            origin.x = std::max<int>(64, origin.x);
+            origin.y = std::max<int>(50, origin.y);
+        }
         if (count() == kMaxWindows)
         {
             for (auto& w : _windows)

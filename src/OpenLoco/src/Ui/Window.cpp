@@ -10,6 +10,7 @@
 #include "Map/Tile.h"
 #include "Map/TileManager.h"
 #include "Ui.h"
+#include "Ui/MobileLayout.h"
 #include "Ui/ScrollView.h"
 #include "Ui/ToolManager.h"
 #include "Ui/ViewportInteraction.h"
@@ -1043,6 +1044,10 @@ namespace OpenLoco::Ui
 
     void Window::callOnMouseUp(WidgetIndex_t widgetIndex, const WidgetId id)
     {
+        if (Ui::isMobileUi() && MobileLayout::mouseUp(*this, widgetIndex, id))
+        {
+            return;
+        }
         if (eventHandlers->onMouseUp == nullptr)
         {
             return;
@@ -1083,6 +1088,10 @@ namespace OpenLoco::Ui
 
     void Window::callOnDropdown(WidgetIndex_t widgetIndex, const WidgetId id, int16_t itemIndex)
     {
+        if (Ui::isMobileUi() && MobileLayout::dropdown(*this, id, itemIndex))
+        {
+            return;
+        }
         if (eventHandlers->onDropdown == nullptr)
         {
             return;
@@ -1180,10 +1189,18 @@ namespace OpenLoco::Ui
         }
 
         eventHandlers->prepareDraw(*this);
+        if (Ui::isMobileUi())
+        {
+            MobileLayout::prepare(*this);
+        }
     }
 
     void Window::callDraw(Gfx::DrawingContext& ctx)
     {
+        if (Ui::isMobileUi() && MobileLayout::draw(*this, ctx))
+        {
+            return;
+        }
         if (eventHandlers->draw == nullptr)
         {
             return;
@@ -1194,6 +1211,10 @@ namespace OpenLoco::Ui
 
     void Window::callDrawScroll(Gfx::DrawingContext& drawingCtx, uint32_t scrollIndex)
     {
+        if (Ui::isMobileUi() && MobileLayout::drawScroll(*this, drawingCtx, scrollIndex))
+        {
+            return;
+        }
         if (eventHandlers->drawScroll == nullptr)
         {
             return;

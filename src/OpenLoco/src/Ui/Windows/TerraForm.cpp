@@ -140,14 +140,38 @@ namespace OpenLoco::Ui::Windows::Terraform
     static uint8_t _treeClusterType;                            // 0x0113649E
     static uint32_t _lowerWaterCost;                            // 0x01136528
     static uint32_t _raiseWaterCost;                            // 0x0113652C
+    static int _mobileCorner = -1;
+
+    static MapSelectionType mobileSelectionCorner()
+    {
+        if (_mobileCorner < 0)
+        {
+            return MapSelectionType::full;
+        }
+        constexpr World::Pos3 corners[] = { { 32, 32, 0 }, { 32, 0, 0 }, { 0, 0, 0 }, { 0, 32, 0 } };
+        int selected = 0, best = -1000;
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto point = World::gameToScreen(corners[i], WindowManager::getCurrentRotation());
+            const int score = _mobileCorner == 0 ? -point.y : _mobileCorner == 1 ? point.x
+                : _mobileCorner == 2                                             ? point.y
+                                                                                 : -point.x;
+            if (score > best)
+            {
+                best = score;
+                selected = i;
+            }
+        }
+        return static_cast<MapSelectionType>(selected);
+    }
 
     namespace PlantTrees
     {
         static constexpr Ui::Size kWindowSize = { 634, 162 };
 
-        static constexpr uint8_t kRowHeight = 102;
-        static constexpr uint8_t kColumnWidth = 66;
-        static constexpr uint8_t kColsPerRow = 9;
+        static int treeRowHeight() { return Ui::isMobileUi() ? 112 : 102; }
+        static int treeColumnWidth() { return Ui::isMobileUi() ? 96 : 66; }
+        static int treeColsPerRow() { return Ui::isMobileUi() ? 5 : 9; }
 
         enum widx
         {
@@ -171,7 +195,7 @@ namespace OpenLoco::Ui::Windows::Terraform
 
         static constexpr auto widgets = makeWidgets(
             Common::makeCommonWidgets(634, 162, StringIds::title_plant_trees),
-            Widgets::ScrollView(Widx::kScrollview, { 3, 45 }, { 605, kRowHeight }, WindowColour::secondary, Scrollbars::vertical),
+            Widgets::ScrollView(Widx::kScrollview, { 3, 45 }, { 605, 102 }, WindowColour::secondary, Scrollbars::vertical),
             Widgets::ImageButton(Widx::kRotateObject, { 609, 46 }, { 24, 24 }, WindowColour::secondary, ImageIds::rotate_object, StringIds::rotate_object_90),
             Widgets::ColourButton(Widx::kObjectColour, { 609, 70 }, { 24, 24 }, WindowColour::secondary, Widget::kContentNull, StringIds::tooltip_object_colour),
             Widgets::ImageButton(Widx::kPlantClusterSelected, { 609, 94 }, { 24, 24 }, WindowColour::secondary, ImageIds::plant_cluster_selected_tree, StringIds::plant_cluster_selected_tree),
@@ -222,8 +246,8 @@ namespace OpenLoco::Ui::Windows::Terraform
                 activeCell = 0;
             }
 
-            auto focusRow = activeCell / kColsPerRow;
-            auto offsetY = focusRow * kRowHeight;
+            auto focusRow = activeCell / treeColsPerRow();
+            auto offsetY = focusRow * treeRowHeight();
 
             self.scrollAreas[0].contentOffsetY = offsetY;
             Ui::ScrollView::updateThumbs(self, widx::scrollview);
@@ -638,18 +662,18 @@ namespace OpenLoco::Ui::Windows::Terraform
         // 0x004BBEC1
         static void getScrollSize(Window& self, [[maybe_unused]] uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
         {
-            scrollWidth = kColumnWidth * kColsPerRow;
-            scrollHeight = (self.rowCount + (kColsPerRow - 1)) / kColsPerRow;
+            scrollWidth = treeColumnWidth() * treeColsPerRow();
+            scrollHeight = (self.rowCount + (treeColsPerRow() - 1)) / treeColsPerRow();
             if (scrollHeight == 0)
             {
                 scrollHeight += 1;
             }
-            scrollHeight *= kRowHeight;
+            scrollHeight *= treeRowHeight();
         }
 
         static int getRowIndex(int16_t x, int16_t y)
         {
-            return (x / kColumnWidth) + (y / kRowHeight) * kColsPerRow;
+            return (x / treeColumnWidth()) + (y / treeRowHeight()) * treeColsPerRow();
         }
 
         // 0x004BBF3B
@@ -839,7 +863,10 @@ namespace OpenLoco::Ui::Windows::Terraform
             const auto& rt = drawingCtx.currentRenderTarget();
 
             auto shade = Colours::getShade(self.getColour(WindowColour::secondary).c(), 3);
-            drawingCtx.clear(shade);
+            if (!Ui::isMobileUi())
+            {
+                drawingCtx.clear(shade);
+            }
 
             uint16_t xPos = 0;
             uint16_t yPos = 0;
@@ -851,17 +878,17 @@ namespace OpenLoco::Ui::Windows::Terraform
                     if (self.rowInfo[i] == self.var_846)
                     {
                         _lastTreeColourFlag = AdvancedColour::translucentFlag;
-                        drawingCtx.drawRectInset(xPos, yPos, kColumnWidth, kRowHeight, self.getColour(WindowColour::secondary), Gfx::RectInsetFlags::colourLight);
+                        drawingCtx.drawRectInset(xPos, yPos, treeColumnWidth(), treeRowHeight(), self.getColour(WindowColour::secondary), Gfx::RectInsetFlags::colourLight);
                     }
                 }
                 else
                 {
                     _lastTreeColourFlag = AdvancedColour::translucentFlag | AdvancedColour::outlineFlag;
-                    drawingCtx.drawRectInset(xPos, yPos, kColumnWidth, kRowHeight, self.getColour(WindowColour::secondary), (Gfx::RectInsetFlags::colourLight | Gfx::RectInsetFlags::borderInset));
+                    drawingCtx.drawRectInset(xPos, yPos, treeColumnWidth(), treeRowHeight(), self.getColour(WindowColour::secondary), (Gfx::RectInsetFlags::colourLight | Gfx::RectInsetFlags::borderInset));
                 }
 
                 const auto* treeObj = ObjectManager::get<TreeObject>(self.rowInfo[i]);
-                auto clipped = Gfx::clipRenderTarget(rt, Ui::Rect(xPos + 1, yPos + 1, kColumnWidth - 2, kRowHeight - 2));
+                auto clipped = Gfx::clipRenderTarget(rt, Ui::Rect(xPos + 1, yPos + 1, treeColumnWidth() - 2, treeRowHeight() - 2));
                 if (clipped)
                 {
                     drawingCtx.pushRenderTarget(*clipped);
@@ -871,12 +898,12 @@ namespace OpenLoco::Ui::Windows::Terraform
                     drawingCtx.popRenderTarget();
                 }
 
-                xPos += kColumnWidth;
+                xPos += treeColumnWidth();
 
-                if (xPos >= kColumnWidth * kColsPerRow) // full row
+                if (xPos >= treeColumnWidth() * treeColsPerRow()) // full row
                 {
                     xPos = 0;
-                    yPos += kRowHeight;
+                    yPos += treeRowHeight();
                 }
             }
         }
@@ -1587,6 +1614,10 @@ namespace OpenLoco::Ui::Windows::Terraform
                 }
             }
 
+            if (Ui::isMobileUi())
+            {
+                World::setMapSelectionCorner(mobileSelectionCorner());
+            }
             uint32_t raiseCost = 0;
             uint32_t lowerCost = 0;
 
@@ -2817,12 +2848,27 @@ namespace OpenLoco::Ui::Windows::Terraform
 
             self.widgets[widx::close_button].left = self.width - 15;
             self.widgets[widx::close_button].right = self.width - 3;
+            if (Ui::isMobileUi())
+            {
+                for (int tab = widx::tab_clear_area; tab <= widx::tab_plant_trees; ++tab)
+                {
+                    self.widgets[tab].hidden = true;
+                    self.disabledWidgets |= 1ULL << tab;
+                }
+            }
         }
 
         // 0x004BCF7F
         void drawTabs(Window& self, Gfx::DrawingContext& drawingCtx)
         {
             auto skin = ObjectManager::get<InterfaceSkinObject>();
+            if (Ui::isMobileUi())
+            {
+                // Main tools live in the vertical Mobile dock. Retain Walls
+                // as an additional native tool rather than dropping a feature.
+                Widget::drawTab(self, drawingCtx, skin->img + InterfaceSkin::ImageIds::toolbar_menu_build_walls, widx::tab_build_walls);
+                return;
+            }
 
             // Clear Land Tab
             {
@@ -2986,6 +3032,80 @@ namespace OpenLoco::Ui::Windows::Terraform
     void setAdjustLandToolSize(uint8_t size)
     {
         _adjustLandToolSize = size;
+    }
+
+    int mobileAreaSize() { return std::max<int>(1, _adjustToolSize); }
+    int mobileCorner() { return _mobileCorner; }
+    void mobileResizeArea(int delta)
+    {
+        auto* window = WindowManager::find(WindowType::terraform);
+        if (!window || window->currentTab > 2)
+        {
+            return;
+        }
+        _adjustToolSize = std::clamp<int>(_adjustToolSize + delta, 1, 10);
+        if (window->currentTab == 0)
+        {
+            _clearAreaToolSize = static_cast<uint8_t>(_adjustToolSize);
+        }
+        if (window->currentTab == 1)
+        {
+            _adjustLandToolSize = static_cast<uint8_t>(_adjustToolSize);
+        }
+        if (window->currentTab == 2)
+        {
+            _adjustWaterToolSize = static_cast<uint8_t>(_adjustToolSize);
+        }
+        if (_adjustToolSize > 1)
+        {
+            _mobileCorner = -1;
+        }
+        World::mapInvalidateSelectionRect();
+        if (Ui::hasTouchBuildPreview() && World::hasMapSelectionFlag(World::MapSelectionFlags::enable))
+        {
+            const auto [a, b] = World::getMapSelectionArea();
+            const auto centre = (a + b) / 2 + World::Pos2{ 16, 16 };
+            World::setMapSelectionTiles(centre, window->currentTab == 2 ? MapSelectionType::fullWater : MapSelectionType::full, _adjustToolSize);
+        }
+        window->invalidate();
+    }
+    void mobileSetCorner(int corner)
+    {
+        _mobileCorner = std::clamp(corner, -1, 3);
+        if (_mobileCorner >= 0)
+        {
+            _adjustToolSize = _adjustLandToolSize = 1;
+        }
+        World::mapInvalidateSelectionRect();
+        if (_mobileCorner >= 0 && Ui::hasTouchBuildPreview() && World::hasMapSelectionFlag(World::MapSelectionFlags::enable))
+        {
+            const auto [a, b] = World::getMapSelectionArea();
+            World::setMapSelectionTiles((a + b) / 2 + World::Pos2{ 16, 16 }, mobileSelectionCorner(), 1);
+        }
+        World::setMapSelectionCorner(mobileSelectionCorner());
+    }
+    bool mobileAdjust(bool raise)
+    {
+        const auto* window = WindowManager::find(WindowType::terraform);
+        if (!Ui::isMobileUi() || !window || !Ui::hasTouchBuildPreview()
+            || !ToolManager::isToolActive(WindowType::terraform) || !World::hasMapSelectionFlag(World::MapSelectionFlags::enable))
+        {
+            return false;
+        }
+        if (window->currentTab == 1)
+        {
+            return (raise ? AdjustLand::raiseLand(Flags::apply) : AdjustLand::lowerLand(Flags::apply)) != GameCommands::kFailure;
+        }
+        if (window->currentTab == 2)
+        {
+            return (raise ? AdjustWater::raiseWater(Flags::apply) : AdjustWater::lowerWater(Flags::apply)) != GameCommands::kFailure;
+        }
+        if (window->currentTab == 0)
+        {
+            ClearArea::clearLand(Flags::apply);
+            return true;
+        }
+        return false;
     }
 
     void setAdjustWaterToolSize(uint8_t size)

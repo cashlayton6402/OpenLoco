@@ -1,10 +1,19 @@
 #include "EngineSession.h"
 #include "GameTouch.h"
 #include <OpenLoco/Config.h>
+#include <OpenLoco/Date.h>
 #include <OpenLoco/Game.h>
 #include <OpenLoco/GameCommands/GameCommands.h>
+#include <OpenLoco/Graphics/Gfx.h>
+#include <OpenLoco/Graphics/RenderTarget.h>
+#include <OpenLoco/Graphics/SoftwareDrawingEngine.h>
+#include <OpenLoco/Gui.h>
 #include <OpenLoco/Input.h>
+#include <OpenLoco/Localisation/Formatting.h>
+#include <OpenLoco/Map/MapSelection.h>
+#include <OpenLoco/Map/SurfaceElement.h>
 #include <OpenLoco/Map/TileManager.h>
+#include <OpenLoco/Objects/IndustryObject.h>
 #include <OpenLoco/Objects/ObjectManager.h>
 #include <OpenLoco/Objects/RoadObject.h>
 #include <OpenLoco/Objects/TrackObject.h>
@@ -12,13 +21,17 @@
 #include <OpenLoco/Ui.h>
 #include <OpenLoco/Ui/Dropdown.h>
 #include <OpenLoco/Ui/ToolManager.h>
+#include <OpenLoco/Ui/ViewportInteraction.h>
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Ui/Windows/Construction/Construction.h>
 #include <OpenLoco/World/Company.h>
 #include <OpenLoco/World/CompanyManager.h>
 #include <SDL3/SDL.h>
+#include <array>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace
 {
@@ -39,13 +52,22 @@ namespace
             engine.tick();
         }
     }
+    void screenshot(const fs::path& output)
+    {
+        const auto& image = Gfx::getDrawingEngine().getScreenRT();
+        auto* surface = SDL_CreateSurfaceFrom(image.width, image.height, SDL_PIXELFORMAT_INDEX8, image.bits, image.width + image.pitch);
+        check(surface != nullptr, "Read Mobile engine frame");
+        check(SDL_SetSurfacePalette(surface, Gfx::getDrawingEngine().getPalette()), "Apply engine palette");
+        check(SDL_SavePNG(surface, output.string().c_str()), "Save Mobile UI evidence");
+        SDL_DestroySurface(surface);
+    }
     Ios::TouchPoint widgetPoint(WindowType type, WidgetId id)
     {
         auto* window = WindowManager::find(type);
         check(window != nullptr, "Touch regression window exists");
         for (const auto& widget : window->widgets)
         {
-            if (widget.id == id && widget.type != WidgetType::empty)
+            if (widget.id == id && widget.type != WidgetType::empty && !widget.hidden)
             {
                 return { static_cast<float>(window->x + widget.midX()), static_cast<float>(window->y + widget.midY()) };
             }
@@ -84,6 +106,33 @@ namespace
             }
         }
         throw std::runtime_error("Dropdown row missing");
+    }
+
+    Ios::TouchPoint paletteCell(int index)
+    {
+        auto* dropdown = WindowManager::find(WindowType::dropdown);
+        check(dropdown != nullptr, "Colour palette exists");
+        for (int y = dropdown->y + 2; y < dropdown->y + dropdown->height - 2; y += 2)
+        {
+            for (int x = dropdown->x + 2; x < dropdown->x + dropdown->width - 2; x += 2)
+            {
+                if (const auto item = Dropdown::dropdownIndexFromPoint(dropdown, x, y); item && *item == index)
+                {
+                    return { static_cast<float>(x + 3), static_cast<float>(y + 3) };
+                }
+            }
+        }
+        throw std::runtime_error("Colour palette item missing");
+    }
+
+    void appearance(App::EngineSession& engine, App::GameTouch& touch, int colour, int opacityRow)
+    {
+        tap(engine, touch, WindowType::options, WidgetId("mobile_menu_colour"));
+        queueTap(touch, paletteCell(colour));
+        ticks(engine);
+        tap(engine, touch, WindowType::options, WidgetId("mobile_menu_opacity_btn"));
+        queueTap(touch, row(opacityRow));
+        ticks(engine);
     }
     struct ModalFeed
     {
@@ -134,7 +183,92 @@ namespace
         }
         return result;
     }
-    void construction(App::EngineSession& engine, App::GameTouch& touch, bool road)
+
+    void terrainChecks(App::EngineSession& engine, App::GameTouch& touch, const fs::path& evidence)
+    {
+        namespace Terraform = Windows::Terraform;
+        Windows::Terraform::openAdjustLand();
+        ticks(engine);
+        for (int i = 0; Terraform::mobileAreaSize() > 1 && i < 10; ++i)
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_area_less"));
+        }
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_area_more"));
+        check(Terraform::mobileAreaSize() == 2, "Area increase enlarges the land brush");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_area_less"));
+        check(Terraform::mobileAreaSize() == 1, "Area decrease restores a single tile");
+        Ios::TouchPoint target{};
+        World::Pos2 position{};
+        bool found = false;
+        for (int y = 240; y < 520 && !found; y += 24)
+        {
+            for (int x = 280; x < 800 && !found; x += 32)
+            {
+                const auto loc = ViewportInteraction::getSurfaceLocFromUi({ x, y });
+                if (!loc || WindowManager::findAt(x, y)->type != WindowType::main)
+                {
+                    continue;
+                }
+                const auto tile = World::TileManager::get(loc->first);
+                const auto* surface = tile.surface();
+                if (!surface || surface->slope() != 0 || surface->water() != 0 || surface->isIndustrial())
+                {
+                    continue;
+                }
+                bool empty = true;
+                for (const auto& element : tile)
+                {
+                    if (element.type() != World::ElementType::surface)
+                    {
+                        empty = false;
+                    }
+                }
+                if (!empty)
+                {
+                    continue;
+                }
+                target = { static_cast<float>(x), static_cast<float>(y) };
+                position = loc->first;
+                found = true;
+            }
+        }
+        check(found, "Find a bare flat tile for real terrain commands");
+        const auto height = World::TileManager::get(position).surface()->baseZ();
+        const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_corner_all"));
+        queueTap(touch, target);
+        ticks(engine);
+        check(Ui::hasTouchBuildPreview(), "Terrain tap selects a target");
+        check(World::TileManager::get(position).surface()->baseZ() == height && CompanyManager::getPlayerCompany()->cash.asInt64() == cash, "Selecting land neither changes terrain nor charges money");
+        screenshot(evidence / "mobile-land-selection.png");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_raise"));
+        check(World::TileManager::get(position).surface()->baseZ() > height, "Dedicated Raise applies the native land command");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_lower"));
+        check(World::TileManager::get(position).surface()->baseZ() == height, "Dedicated Lower returns the tile to its original height");
+        const char* corners[] = { "mobile_corner_top", "mobile_corner_right", "mobile_corner_bottom", "mobile_corner_left" };
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId(corners[corner]));
+            queueTap(touch, target);
+            ticks(engine);
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_raise"));
+            const auto slope = World::TileManager::get(position).surface()->slopeCorners();
+            check(slope != 0 && (slope & (slope - 1)) == 0, "Corner Raise changes one corner of the selected tile");
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_lower"));
+            check(World::TileManager::get(position).surface()->slope() == 0, "Corner Lower restores a flat tile");
+        }
+        finger(touch, SDL_EVENT_FINGER_DOWN, target);
+        finger(touch, SDL_EVENT_FINGER_MOTION, { target.x + 40, target.y });
+        finger(touch, SDL_EVENT_FINGER_UP, { target.x + 40, target.y });
+        ticks(engine);
+        check(!Ui::hasTouchBuildPreview(), "Panning invalidates the terrain target");
+        const auto afterPanCash = CompanyManager::getPlayerCompany()->cash.asInt64();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_raise"));
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() == afterPanCash, "Raise cannot act on a stale target after panning");
+        WindowManager::closeAllFloatingWindows();
+        std::cout << "PASS terrain selection, explicit raise/lower, brush size, all four corners, and pan cancellation\n";
+    }
+    void construction(App::EngineSession& engine, App::GameTouch& touch, bool road, const fs::path& evidence = {})
     {
         namespace Construction = Ui::Windows::Construction;
         uint8_t object = 0;
@@ -187,9 +321,102 @@ namespace
         check(transportCount() == before, "Panning invalidates the earlier confirmation");
         queueTap(touch, preview);
         ticks(engine);
-        check(transportCount() > before, "Tap the same preview to place actual track/road");
+        if (Ui::isMobileUi())
+        {
+            check(transportCount() == before, "Repeated Mobile map taps never build");
+            if (!evidence.empty())
+            {
+                screenshot(evidence / (road ? "mobile-road-preview.png" : "mobile-track-preview.png"));
+            }
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
+            ticks(engine);
+        }
+        check(transportCount() > before, "Confirm the preview to place actual track/road");
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Confirmed placement pays actual construction cost");
-        tap(engine, touch, WindowType::construction, WidgetId("close_button"));
+        if (Ui::isMobileUi())
+        {
+            for (const bool signal : { false, true })
+            {
+                if (road && signal)
+                {
+                    continue;
+                }
+                if (signal)
+                {
+                    // Stations and signals cannot occupy the same rail piece.
+                    WindowManager::close(WindowType::construction);
+                    Construction::openWithFlags(object);
+                    ticks(engine);
+                    bool fresh = false;
+                    for (int y = 360; y < 680 && !fresh; y += 60)
+                    {
+                        for (int x = 300; x < 880 && !fresh; x += 80)
+                        {
+                            queueTap(touch, { static_cast<float>(x), static_cast<float>(y) });
+                            ticks(engine, 2);
+                            fresh = Construction::Common::hasGhostVisibilityFlag(Construction::GhostVisibilityFlags::track)
+                                && Construction::getConstructionState().trackCost != GameCommands::kFailure;
+                            if (fresh)
+                            {
+                                preview = { static_cast<float>(x), static_cast<float>(y) };
+                            }
+                        }
+                    }
+                    check(fresh, "Fresh rail preview for signals");
+                    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
+                    ticks(engine);
+                }
+                tap(engine, touch, WindowType::construction, WidgetId(signal ? "tab_signal" : "tab_station"));
+                const auto startCash = CompanyManager::getPlayerCompany()->cash.asInt64();
+                const auto flag = signal ? Construction::GhostVisibilityFlags::signal : Construction::GhostVisibilityFlags::station;
+                bool found = false;
+                Ios::TouchPoint chosen{};
+                for (int dy = -12; dy <= 12 && !found; dy += 4)
+                {
+                    for (int dx = -16; dx <= 16 && !found; dx += 4)
+                    {
+                        queueTap(touch, { preview.x + dx, preview.y + dy });
+                        ticks(engine, 2);
+                        check(CompanyManager::getPlayerCompany()->cash.asInt64() == startCash, "Station/signal preview spends nothing");
+                        const auto& state = Construction::getConstructionState();
+                        found = Construction::Common::hasGhostVisibilityFlag(flag) && (signal ? state.signalCost : state.stationCost) != GameCommands::kFailure;
+                        if (found)
+                        {
+                            chosen = { preview.x + dx, preview.y + dy };
+                        }
+                    }
+                }
+                check(found, signal ? "Signal ghost is visible" : "Station ghost is visible");
+                if (signal)
+                {
+                    const std::pair<const char*, uint16_t> directions[] = { { "single_direction", 0x8000 }, { "mobile_signal_reverse", 0x4000 }, { "both_directions", 0xC000 } };
+                    for (const auto& [id, sides] : directions)
+                    {
+                        tap(engine, touch, WindowType::construction, WidgetId(id));
+                        queueTap(touch, chosen);
+                        ticks(engine);
+                        check(Construction::Common::hasGhostVisibilityFlag(flag) && Construction::getConstructionState().signalGhostSides == sides, "Signal buttons choose forward, reverse and bidirectional ghosts");
+                        check(CompanyManager::getPlayerCompany()->cash.asInt64() == startCash, "Changing signal direction never purchases a signal");
+                    }
+                }
+                if (!evidence.empty())
+                {
+                    screenshot(evidence / (signal ? "mobile-signal-preview.png" : road ? "mobile-road-station-preview.png"
+                                                                                       : "mobile-rail-station-preview.png"));
+                }
+                tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
+                ticks(engine);
+                check(CompanyManager::getPlayerCompany()->cash.asInt64() < startCash, "Explicit Build places station/signal and pays cost");
+            }
+        }
+        if (Ui::isMobileUi())
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_cancel"));
+        }
+        else
+        {
+            tap(engine, touch, WindowType::construction, WidgetId("close_button"));
+        }
         std::cout << "PASS " << (road ? "road" : "track") << " preview, relocation without build/payment, and same-location confirmation\n";
     }
 }
@@ -278,6 +505,263 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         SceneManager::setPauseFlag(PauseFlags::player);
         construction(engine, touch, false);
         construction(engine, touch, true);
+        // Exercise the real Settings dropdown, rather than changing only the
+        // config field and bypassing profile transition/cancellation behavior.
+        Windows::Options::open();
+        ticks(engine);
+        tap(engine, touch, WindowType::options, WidgetId("tab_rendering"));
+        tap(engine, touch, WindowType::options, WidgetId("ui_profile_btn"));
+        queueTap(touch, row(1));
+        ticks(engine);
+        check(Ui::isMobileUi(), "Settings selects Mobile profile");
+        appearance(engine, touch, 2, 5);
+        check(Config::get().mobileMenuColour == 2 && Config::get().mobileMenuOpacity == 100, "Menu colour and opacity update from touch controls");
+        Config::get().mobileMenuColour = 0;
+        Config::get().mobileMenuOpacity = 0;
+        Config::read();
+        check(Config::get().mobileMenuColour == 2 && Config::get().mobileMenuOpacity == 100, "Menu colour and opacity survive preference reload");
+        screenshot(user / "mobile-appearance-settings.png");
+        appearance(engine, touch, 1, 4);
+        check(!WindowManager::find(WindowType::timePanel), "Mobile replaces Classic status panels");
+        screenshot(user / "profile-settings.png");
+        tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        check(WindowManager::findAt(500, 450)->type == WindowType::main, "Mobile HUD leaves the map interactive");
+        screenshot(user / "mobile-hud.png");
+        for (const auto expected : { GameSpeed::FastForward, GameSpeed::ExtraFastForward, GameSpeed::Normal })
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_speed"));
+            check(SceneManager::getGameSpeed() == expected, "Mobile speed action cycles all simulation speeds");
+        }
+        Config::get().uiProfile = Config::UiProfile::classic;
+        Config::read();
+        check(Ui::isMobileUi(), "Profile preference survives config reload");
+        if (!SceneManager::isPaused())
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_pause"));
+        }
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_settings"));
+        check(WindowManager::find(WindowType::options) != nullptr, "Mobile Settings action opens Options");
+        tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        const auto rotation = WindowManager::getCurrentRotation();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("rotate_menu"));
+        check(WindowManager::getCurrentRotation() != rotation, "Right compass arrow rotates directly");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_rotate_left"));
+        check(WindowManager::getCurrentRotation() == rotation, "Opposite compass arrow restores rotation");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_map"));
+        check(WindowManager::find(WindowType::map) != nullptr, "Globe opens the existing minimap");
+        const std::pair<const char*, int> filters[] = { { "tabOverall", 0 }, { "tabRoutes", 3 }, { "tabIndustries", 2 }, { "tabOwnership", 4 } };
+        for (const auto& [id, expected] : filters)
+        {
+            tap(engine, touch, WindowType::map, WidgetId(id));
+            check(WindowManager::find(WindowType::map)->currentTab == expected, "Minimap selects the existing requested filter");
+        }
+        screenshot(user / "mobile-minimap.png");
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_charts"));
+        check(WindowManager::find(WindowType::companyList)->currentTab == 1, "Charts button opens existing performance graphs");
+        screenshot(user / "mobile-chart-performance.png");
+        const char* graphTabs[] = { "tab_values", "tab_cargo_units", "tab_cargo_distance", "tab_payment_rates" };
+        for (const auto* id : graphTabs)
+        {
+            tap(engine, touch, WindowType::companyList, WidgetId(id));
+        }
+        screenshot(user / "mobile-chart-payments.png");
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_profile"));
+        check(WindowManager::find(WindowType::company) != nullptr, "Portrait opens the existing company profile");
+        screenshot(user / "mobile-company-overview.png");
+        for (const auto* swatch : { "mobile_company_primary", "mobile_company_secondary" })
+        {
+            tap(engine, touch, WindowType::company, WidgetId(swatch));
+            check(WindowManager::find(WindowType::dropdown) != nullptr, "Summary colour swatches open the native palette directly");
+            const auto selected = static_cast<Colour>(Dropdown::getItemArgument(0, 2));
+            queueTap(touch, row(0));
+            ticks(engine);
+            const auto* company = CompanyManager::getPlayerCompany();
+            check((std::string_view(swatch) == "mobile_company_primary" ? company->mainColours.primary : company->mainColours.secondary) == selected, "Summary palette applies the native company colour command");
+            check(WindowManager::find(WindowType::company)->currentTab == 0, "Colour editing retains the five-tab summary layout");
+        }
+        tap(engine, touch, WindowType::company, WidgetId("tab_finances"));
+        const auto initialLoan = CompanyManager::getPlayerCompany()->currentLoan;
+        tap(engine, touch, WindowType::company, WidgetId("loan_increase"));
+        check(CompanyManager::getPlayerCompany()->currentLoan > initialLoan, "Mobile loan increase uses the native finance command");
+        tap(engine, touch, WindowType::company, WidgetId("loan_decrease"));
+        check(CompanyManager::getPlayerCompany()->currentLoan == initialLoan, "Mobile loan decrease repays the amount borrowed");
+        screenshot(user / "mobile-company-finances.png");
+        tap(engine, touch, WindowType::company, WidgetId("mobile_company_balance"));
+        screenshot(user / "mobile-company-balance.png");
+        tap(engine, touch, WindowType::company, WidgetId("tab_cargo_delivered"));
+        screenshot(user / "mobile-company-statistics.png");
+        tap(engine, touch, WindowType::company, WidgetId("tab_challenge"));
+        screenshot(user / "mobile-company-challenge.png");
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_balance"));
+        check(WindowManager::find(WindowType::company) != nullptr, "Balance opens existing company finances");
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_companies"));
+        check(WindowManager::find(WindowType::companyList)->sortMode == 2, "Companies use the existing performance ordering");
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_messages"));
+        check(WindowManager::find(WindowType::messages) != nullptr, "Events icon opens existing message history");
+        screenshot(user / "mobile-events.png");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_messages"));
+        check(WindowManager::find(WindowType::messages) == nullptr, "Events section toggles closed from its management icon");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("stations_menu"));
+        check(WindowManager::find(WindowType::stationList) != nullptr, "Stations icon opens the existing station list");
+        screenshot(user / "mobile-stations.png");
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("terraform_menu"));
+        const char* tools[] = { "mobile_terrain_clear", "mobile_terrain_land", "mobile_terrain_water", "mobile_terrain_trees" };
+        for (int i = 0; i < 4; ++i)
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId(tools[i]));
+            check(WindowManager::find(WindowType::terraform)->currentTab == i, "Vertical Terraform controls select existing tool tabs");
+            check(WindowManager::find(WindowType::terraform)->widgets[4 + i].hidden, "Mobile Terraform does not duplicate horizontal tool tabs");
+        }
+        screenshot(user / "mobile-terraform.png");
+        WindowManager::closeAllFloatingWindows();
+        terrainChecks(engine, touch, user);
+        tap(engine, touch, WindowType::topToolbar, WidgetId("port_menu"));
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_industries"));
+        check(WindowManager::find(WindowType::industryList)->currentTab == 1, "Construction category opens the native fund-industry grid");
+        check(WindowManager::find(WindowType::industryList)->scrollAreas[0].contentOffsetY == 0, "An industry grid that fits its contents cannot hide its first row");
+        const auto beforeIndustry = CompanyManager::getPlayerCompany()->cash.asInt64();
+        const auto industryGrid = widgetPoint(WindowType::industryList, WidgetId("scrollview"));
+        queueTap(touch, { industryGrid.x - 120, industryGrid.y - 60 });
+        ticks(engine);
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() == beforeIndustry, "Choosing an industry never purchases it");
+        screenshot(user / "mobile-industry-grid.png");
+        const auto originalYear = getCurrentYear();
+        const bool originallyPaused = SceneManager::isPaused();
+        SceneManager::setPauseFlag(PauseFlags::player);
+        std::ofstream catalogue(user / "industry-catalogue.tsv");
+        catalogue << "year\tname\tfundable\tdesigned\tobsolete\trequires_cargo\tlisted\n";
+        for (const int16_t year : std::array<int16_t, 2>{ static_cast<int16_t>(originalYear), 2005 })
+        {
+            setCurrentYear(year);
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_industries"));
+            auto* industryWindow = WindowManager::find(WindowType::industryList);
+            int eligible = 0;
+            for (uint16_t object = 0; object < ObjectManager::getMaxObjects(ObjectType::industry); ++object)
+            {
+                const auto* industry = ObjectManager::get<IndustryObject>(object);
+                if (!industry)
+                {
+                    continue;
+                }
+                const bool fundable = industry->hasFlags(IndustryObjectFlags::canBeFoundedByPlayer);
+                const bool expected = fundable && year >= industry->designedYear && year <= industry->obsoleteYear;
+                bool listed = false;
+                for (int row = 0; row < industryWindow->rowCount; ++row)
+                {
+                    listed |= industryWindow->rowInfo[row] == object;
+                }
+                check(listed == expected, "Fund-industry grid includes every eligible loaded industry and preserves date/funding rules");
+                char name[512];
+                StringManager::formatString(name, sizeof(name), industry->name);
+                catalogue << year << '\t' << name << '\t' << fundable << '\t' << industry->designedYear << '\t' << industry->obsoleteYear << '\t' << industry->requiresCargo() << '\t' << listed << '\n';
+                eligible += expected;
+            }
+            check(industryWindow->rowCount == eligible, "No eligible industry is lost from the grid");
+            screenshot(user / (year == 2005 ? "mobile-industry-grid-2005.png" : "mobile-industry-grid-current.png"));
+        }
+        setCurrentYear(originalYear);
+        if (!originallyPaused)
+        {
+            SceneManager::unsetPauseFlag(PauseFlags::player);
+        }
+        std::cout << "PASS complete eligible-industry catalogue in current year and 2005\n";
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("port_menu"));
+        std::cout << "PASS numbered HUD routing: compass, four minimap filters, company portrait, charts and vertical Terraform tools\n";
+        Windows::ScenarioSelect::open();
+        ticks(engine);
+        const auto scenarioPoint = widgetPoint(WindowType::scenarioSelect, WidgetId("list"));
+        auto* scenarios = WindowManager::find(WindowType::scenarioSelect);
+        queueTap(touch, { scenarioPoint.x, static_cast<float>(scenarios->y + scenarios->widgets[9].top + 12) });
+        ticks(engine);
+        check(SceneManager::isPlayMode() && scenarios->info != 0 && scenarios->info != 0xFFFFFFFF, "Mobile scenario tap selects without starting");
+        screenshot(user / "mobile-scenarios.png");
+        tap(engine, touch, WindowType::scenarioSelect, WidgetId("close"));
+        std::cerr << "CHECK Mobile scenario picker closed\n";
+        Windows::BuildVehicle::openByType(VehicleType::train);
+        std::cerr << "CHECK Mobile vehicle shop opened\n";
+        ticks(engine);
+        build = WindowManager::find(WindowType::buildVehicle);
+        check(build != nullptr, "Mobile shop window exists");
+        std::cerr << "CHECK Mobile vehicle shop ticked\n";
+        check(build->rowCount > 0, "Mobile vehicle shop has available vehicles");
+        const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
+        const auto list = widgetPoint(WindowType::buildVehicle, WidgetId("scrollview_vehicle_selection"));
+        queueTap(touch, { list.x, static_cast<float>(build->y + [&]() { for (const auto& widget : build->widgets){ if (widget.id == WidgetId("scrollview_vehicle_selection")){ return widget.top;
+}} return int32_t(0); }() + 8) });
+        ticks(engine);
+        screenshot(user / "mobile-shop-selection.png");
+        build = WindowManager::find(WindowType::buildVehicle);
+        std::cerr << "CHECK selected=" << build->rowHover << " first=" << build->rowInfo[0] << " offset=" << build->scrollAreas[0].contentOffsetY << "\n";
+        check(build->rowHover == build->rowInfo[0], "Vehicle row selects its statistics");
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() == cash, "Selecting a vehicle never purchases it");
+        Windows::Options::open();
+        ticks(engine);
+        tap(engine, touch, WindowType::options, WidgetId("tab_rendering"));
+        appearance(engine, touch, 2, 5);
+        tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        screenshot(user / "mobile-shop-light-opaque.png");
+        Windows::Options::open();
+        ticks(engine);
+        tap(engine, touch, WindowType::options, WidgetId("tab_rendering"));
+        appearance(engine, touch, 1, 4);
+        tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        screenshot(user / "mobile-shop.png");
+        check(SDL_SetWindowSize(window, 768, 1024), "Rotate Mobile shop to portrait");
+        ticks(engine, 4);
+        build = WindowManager::find(WindowType::buildVehicle);
+        check(build->x >= 80 && build->x + build->width <= Ui::width() - 80, "Mobile shop fits portrait content area");
+        const auto closePoint = widgetPoint(WindowType::buildVehicle, WidgetId("close_button"));
+        check(WindowManager::findAt(static_cast<int>(closePoint.x), static_cast<int>(closePoint.y))->type == WindowType::buildVehicle, "Compass never intercepts the shop close button in portrait");
+        screenshot(user / "mobile-shop-portrait.png");
+        check(SDL_SetWindowSize(window, 1024, 768), "Restore Mobile shop landscape");
+        ticks(engine, 4);
+        tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
+        ticks(engine);
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Dedicated Buy purchases the selected vehicle");
+        WindowManager::closeAllFloatingWindows();
+        Windows::VehicleList::open(CompanyManager::getControllingId(), VehicleType::train);
+        ticks(engine);
+        screenshot(user / "mobile-owned-vehicles.png");
+        tap(engine, touch, WindowType::vehicleList, WidgetId("tab_buses"));
+        check(WindowManager::find(WindowType::vehicleList)->currentTab == 1, "Mobile owned-vehicle transport tabs work");
+        WindowManager::closeAllFloatingWindows();
+        tap(engine, touch, WindowType::topToolbar, WidgetId("vehicles_menu"));
+        check(WindowManager::find(WindowType::vehicleList)->currentTab == 1, "Vehicles icon reopens the last transport tab directly");
+        tap(engine, touch, WindowType::vehicleList, WidgetId("purchase"));
+        check(WindowManager::find(WindowType::buildVehicle) != nullptr, "Mobile owned-vehicle Purchase action opens shop");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_cancel"));
+        check(WindowManager::find(WindowType::buildVehicle) == nullptr, "Large Cancel closes the current panel");
+        WindowManager::closeAllFloatingWindows();
+        construction(engine, touch, false, user);
+        construction(engine, touch, true, user);
+        std::cout << "PASS Mobile settings, persisted profile, select/stats/Buy, track/road/station/signal previews and explicit Build\n";
+        Windows::Construction::openWithFlags(0);
+        ticks(engine);
+        queueTap(touch, { 500, 450 });
+        ticks(engine);
+        const auto countBeforeProfile = transportCount();
+        Windows::CompanyWindow::open(CompanyManager::getControllingId());
+        Windows::StationList::open(CompanyManager::getControllingId(), 0);
+        ticks(engine);
+        Windows::Options::open();
+        ticks(engine);
+        tap(engine, touch, WindowType::options, WidgetId("tab_rendering"));
+        tap(engine, touch, WindowType::options, WidgetId("ui_profile_btn"));
+        queueTap(touch, row(0));
+        ticks(engine);
+        check(!Ui::isMobileUi() && WindowManager::find(WindowType::timePanel), "Settings restores Classic profile");
+        check(!WindowManager::find(WindowType::company) && !WindowManager::find(WindowType::stationList), "Profile switch discards all adapted panel widgets");
+        check(!Input::hasFlag(Input::Flags::toolActive) && !Ui::hasTouchBuildPreview() && transportCount() == countBeforeProfile, "Profile switch cancels pending construction without building");
+        tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        check(WindowManager::find(WindowType::topToolbar)->height == 28, "Classic toolbar geometry restored");
+        screenshot(user / "classic-restored.png");
         SceneManager::unsetPauseFlag(PauseFlags::player);
     }
     catch (...)

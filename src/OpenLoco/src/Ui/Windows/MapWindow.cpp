@@ -30,6 +30,7 @@
 #include "Ui/LastMapWindowAttributes.h"
 #include "Ui/ScrollView.h"
 #include "Ui/Widget.h"
+#include "Ui/Widgets/ButtonWidget.h"
 #include "Ui/Widgets/CaptionWidget.h"
 #include "Ui/Widgets/FrameWidget.h"
 #include "Ui/Widgets/ImageButtonWidget.h"
@@ -1228,6 +1229,26 @@ namespace OpenLoco::Ui::Windows::MapWindow
         self.disabledWidgets = disabledWidgets;
 
         Widget::leftAlignTabs(self, widx::tabOverall, widx::tabOwnership);
+        if (Ui::isMobileUi())
+        {
+            // The transport-type filter is the existing Routes view, whose
+            // legend distinguishes road, rail, air and water infrastructure.
+            self.widgets[widx::tabVehicles].hidden = true;
+            int x = 4;
+            for (const int tab : { widx::tabOverall, widx::tabRoutes, widx::tabIndustries, widx::tabOwnership })
+            {
+                auto& widget = self.widgets[tab];
+                widget.left = x;
+                widget.right = x + 51;
+                widget.top = 18;
+                widget.bottom = 65;
+                widget.events.draw = &Widgets::Button::draw;
+                widget.text = StringIds::empty;
+                x += 54;
+            }
+            self.widgets[widx::panel].top = 66;
+            self.widgets[widx::scrollview].top = 70;
+        }
     }
 
     // 0x0046D0E0
@@ -1251,7 +1272,7 @@ namespace OpenLoco::Ui::Windows::MapWindow
 
         // tabVehicles,
         {
-            if (!(self.disabledWidgets & (1 << widx::tabVehicles)))
+            if (!Ui::isMobileUi() && !(self.disabledWidgets & (1 << widx::tabVehicles)))
             {
                 static constexpr uint32_t vehicleImageIds[] = {
                     InterfaceSkin::ImageIds::vehicle_train_frame_0,
@@ -2407,6 +2428,10 @@ namespace OpenLoco::Ui::Windows::MapWindow
         _mapAltPixels = &_mapPixels[kRenderedMapSize];
 
         Ui::Size size = { 350, 272 };
+        if (Ui::isMobileUi())
+        {
+            size = { 500, 420 };
+        }
 
         if (Ui::getLastMapWindowAttributes().flags != WindowFlags::none)
         {

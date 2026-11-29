@@ -1,6 +1,7 @@
 #include "Ui/Chart.h"
 #include "Economy/Currency.h"
 #include "Graphics/TextRenderer.h"
+#include "Ui.h"
 #include "Ui/Window.h"
 
 namespace OpenLoco::Ui
@@ -78,6 +79,7 @@ namespace OpenLoco::Ui
             auto remainder = xAxisLabelValue % gs.xAxisLabelIncrement;
 
             // Draw vertical lines for each of the data points
+            if (!Ui::isMobileUi() || remainder == 0)
             {
                 auto xPos = xTickPos * gs.xAxisTickIncrement + gs.left + gs.xOffset;
                 auto height = gs.canvasHeight + (remainder == 0 ? 3 : 0);
@@ -269,6 +271,10 @@ namespace OpenLoco::Ui
 
         if ((gs.flags & GraphFlags::hideAxesAndLabels) == GraphFlags::none)
         {
+            if (Ui::isMobileUi())
+            {
+                drawingCtx.fillRect(gs.left, gs.top, gs.left + gs.width, gs.top + gs.height + 14, Colours::getShade(Colour::grey, 5), Gfx::RectFlags::none);
+            }
             graphDrawAxesAndLabels(gs, self, drawingCtx);
         }
 

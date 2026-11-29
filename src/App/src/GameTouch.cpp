@@ -1,6 +1,7 @@
 #include "GameTouch.h"
 #include <OpenLoco/Config.h>
 #include <OpenLoco/Input.h>
+#include <OpenLoco/Map/MapSelection.h>
 #include <OpenLoco/Map/Tile.h>
 #include <OpenLoco/SceneManager.h>
 #include <OpenLoco/Ui.h>
@@ -30,6 +31,7 @@ namespace OpenLoco::App
         SDL_GetWindowSize(window, &_width, &_height);
         _scene = static_cast<uint8_t>(SceneManager::getCurrentScene());
         Ui::setTouchInputEnabled(true);
+        _mobileProfile = Ui::isMobileUi();
         Input::setTouchInputHook([](void* context) { static_cast<GameTouch*>(context)->process(); }, this);
     }
     void GameTouch::detach()
@@ -44,6 +46,8 @@ namespace OpenLoco::App
         _events.clear();
         _gestures.reset();
         _placement.reset();
+        _mobilePreview.reset();
+        Ui::setTouchBuildPreview(false);
         _pressed = _cancel = false;
     }
     void GameTouch::cancel()
@@ -135,11 +139,39 @@ namespace OpenLoco::App
         uint64_t value = 1 + static_cast<uint8_t>(ToolManager::getToolWindowType());
         value = (value << 16) | ToolManager::getToolWindowNumber();
         value = (value << 8) | (static_cast<uint8_t>(ToolManager::getToolWidgetIndex()) + 1);
+        if (Ui::isMobileUi() && ToolManager::getToolWindowType() == WindowType::construction)
+        {
+            const auto& state = Windows::Construction::getConstructionState();
+            for (const auto part : { state.trackType, state.lastSelectedTrackPiece, state.lastSelectedTrackGradient, state.constructionRotation, state.lastSelectedBridge, state.lastSelectedStationType, state.lastSelectedSignal })
+            {
+                value = value * 257 + part;
+            }
+            value = value * 65537 + state.lastSelectedMods;
+            value = value * 257 + static_cast<uint8_t>(state.isSignalBothDirections);
+            value = value * 257 + state.signalPlacementStepSize;
+            if (const auto* window = WindowManager::find(WindowType::construction); window && window->currentTab == 2)
+            {
+                value = value * 257 + window->mobilePage;
+            }
+        }
+        if (Ui::isMobileUi())
+        {
+            if (const auto* tool = ToolManager::toolGetActiveWindow(); tool && (tool->type == WindowType::terraform || tool->type == WindowType::industryList))
+            {
+                value = value * 257 + tool->currentTab;
+                if (tool->type == WindowType::industryList || tool->currentTab >= 3)
+                {
+                    value = value * 65537 + static_cast<uint16_t>(tool->rowHover);
+                }
+            }
+        }
         return value;
     }
     void GameTouch::clearPreview()
     {
         _placement.reset();
+        _mobilePreview.reset();
+        Ui::setTouchBuildPreview(false);
         Ui::setTouchToolPosition(std::nullopt);
         if (auto* tool = ToolManager::toolGetActiveWindow())
         {
@@ -177,6 +209,29 @@ namespace OpenLoco::App
                 {
                     Ui::setTouchToolPosition(point);
                     auto* tool = ToolManager::toolGetActiveWindow();
+                    if (Ui::isMobileUi() && tool != nullptr && tool->type == WindowType::construction)
+                    {
+                        // A map contact only positions the ghost. All construction
+                        // commits come from the separate Build action.
+                        _mobilePreview = action.point;
+                        _previewSpecification = toolSignature();
+                        tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, point.x, point.y);
+                        const auto flag = tool->currentTab == 0 ? Windows::Construction::GhostVisibilityFlags::track
+                            : tool->currentTab == 1             ? Windows::Construction::GhostVisibilityFlags::station
+                            : tool->currentTab == 2             ? Windows::Construction::GhostVisibilityFlags::signal
+                                                                : Windows::Construction::GhostVisibilityFlags::overhead;
+                        Ui::setTouchBuildPreview(Windows::Construction::Common::hasGhostVisibilityFlag(flag));
+                        return;
+                    }
+                    if (Ui::isMobileUi() && tool != nullptr && (tool->type == WindowType::terraform || tool->type == WindowType::industryList || tool->type == WindowType::company || tool->type == WindowType::vehicle))
+                    {
+                        _mobilePreview = action.point;
+                        _previewSpecification = toolSignature();
+                        tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, point.x, point.y);
+                        const auto hit = ViewportInteraction::getMapCoordinatesFromPos(point.x, point.y, ~(ViewportInteraction::InteractionItemFlags::surface | ViewportInteraction::InteractionItemFlags::water)).first;
+                        Ui::setTouchBuildPreview(hit.type != ViewportInteraction::InteractionItem::noInteraction || World::hasMapSelectionFlag(World::MapSelectionFlags::enable));
+                        return;
+                    }
                     if (tool != nullptr && tool->type == WindowType::construction
                         && ToolManager::getToolWidgetIndex() == Windows::Construction::Construction::widx::construct)
                     {
@@ -313,11 +368,41 @@ namespace OpenLoco::App
             clearPreview();
         }
         const auto currentTool = toolSignature();
-        if (currentTool != _tool)
+        if (currentTool != _tool || _mobileProfile != Ui::isMobileUi())
         {
-            _placement.reset();
-            Ui::setTouchToolPosition(std::nullopt);
+            if (_mobileProfile != Ui::isMobileUi())
+            {
+                _events.clear();
+                _gestures.reset();
+            }
+            clearPreview();
             _tool = currentTool;
+            _mobileProfile = Ui::isMobileUi();
+        }
+        if (Ui::takeTouchBuildRequest() && _mobilePreview && currentTool == _previewSpecification
+            && WindowManager::getCurrentModalType() == WindowType::undefined)
+        {
+            const auto anchor = *_mobilePreview;
+            const auto scale = Config::get().scaleFactor;
+            const Point point{ static_cast<int32_t>(anchor.x / scale), static_cast<int32_t>(anchor.y / scale) };
+            const auto* target = WindowManager::findAt(point);
+            if (target == nullptr || target->type != WindowType::main)
+            {
+                clearPreview();
+                return;
+            }
+            // Revalidate the ghost at its fixed position through the original
+            // tool before queuing a complete click. Commands retain their own
+            // availability, funds and placement validation.
+            if (auto* tool = ToolManager::toolGetActiveWindow())
+            {
+                tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, point.x, point.y);
+                button(anchor, true);
+                button(anchor, false);
+            }
+            _mobilePreview.reset();
+            Ui::setTouchBuildPreview(false);
+            Ui::setTouchToolPosition(std::nullopt);
         }
         while (!_events.empty())
         {

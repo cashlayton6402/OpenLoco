@@ -11,6 +11,12 @@
 
 namespace OpenLoco::Config
 {
+    enum class UiProfile : uint8_t
+    {
+        classic,
+        mobile,
+    };
+
     enum class MeasurementFormat : uint8_t
     {
         imperial = 0,
@@ -178,6 +184,9 @@ namespace OpenLoco::Config
         bool toolbarAutoMenu = true;
         bool toolbarButtonsCentred = false;
         WindowFrameStyle windowFrameStyle = WindowFrameStyle::background;
+        UiProfile uiProfile = UiProfile::classic;
+        uint8_t mobileMenuColour = 1;
+        uint8_t mobileMenuOpacity = 90;
         bool zoomToCursor = true;
 
         NewsType newsSettings[kMessageCriticalityCount] = {

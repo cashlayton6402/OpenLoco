@@ -16,6 +16,7 @@
 #include "SceneManager.h"
 #include "Ui/ScrollView.h"
 #include "Ui/Widget.h"
+#include "Ui/Widgets/ButtonWidget.h"
 #include "Ui/Widgets/CaptionWidget.h"
 #include "Ui/Widgets/FrameWidget.h"
 #include "Ui/Widgets/ImageButtonWidget.h"
@@ -42,6 +43,7 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
         tab3,
         tab4,
         list,
+        start_scenario,
     };
 
     namespace Widx
@@ -66,11 +68,12 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
         Widgets::Tab(Widx::kTab2, { 185, 15 }, { 91, 34 }, WindowColour::secondary, ImageIds::wide_tab),
         Widgets::Tab(Widx::kTab3, { 276, 15 }, { 91, 34 }, WindowColour::secondary, ImageIds::wide_tab),
         Widgets::Tab(Widx::kTab4, { 367, 15 }, { 91, 34 }, WindowColour::secondary, ImageIds::wide_tab),
-        Widgets::ScrollView(Widx::kList, { 3, 52 }, { 431, 356 }, WindowColour::secondary, Scrollbars::vertical)
+        Widgets::ScrollView(Widx::kList, { 3, 52 }, { 431, 356 }, WindowColour::secondary, Scrollbars::vertical),
+        Widgets::Button(WidgetId{ "start_scenario" }, { 440, 350 }, { 160, 48 }, WindowColour::secondary, StringIds::start)
 
     );
 
-    constexpr auto kRowHeight = 24;
+    static int rowHeight() { return Ui::isMobileUi() ? 48 : 24; }
     static bool _warnOnce = false;
 
     // 0x00443807
@@ -168,6 +171,41 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
     // 0x00443995
     static void prepareDraw(Window& self)
     {
+        self.widgets[widx::start_scenario].hidden = !Ui::isMobileUi();
+        if (Ui::isMobileUi())
+        {
+            self.width = std::min<int>(Ui::width() - 32, 1000);
+            self.height = std::min<int>(Ui::height() - 64, 740);
+            self.x = (Ui::width() - self.width) / 2;
+            self.y = (Ui::height() - self.height) / 2;
+            auto place = [&](int index, int x, int y, int w, int h) {
+                auto& widget = self.widgets[index];
+                widget.left = x;
+                widget.right = x + w - 1;
+                widget.top = y;
+                widget.bottom = y + h - 1;
+            };
+            place(widx::frame, 0, 0, self.width, self.height);
+            place(widx::title, 1, 1, self.width - 54, 44);
+            place(widx::close, self.width - 50, 2, 46, 44);
+            self.widgets[widx::close].events.draw = &Widgets::Button::draw;
+            self.widgets[widx::close].text = StringIds::label_button_cancel;
+            place(widx::panel, 0, 98, self.width, self.height - 98);
+            int x = 8;
+            for (int i = 0; i < 5; ++i)
+            {
+                if (self.widgets[widx::tab0 + i].hidden)
+                {
+                    continue;
+                }
+                place(widx::tab0 + i, x, 48, (self.width - 16) / 5, 48);
+                self.widgets[widx::tab0 + i].events.draw = &Widgets::Button::draw;
+                self.widgets[widx::tab0 + i].text = StringIds::empty;
+                x += (self.width - 16) / 5;
+            }
+            place(widx::list, 8, 104, self.width - 192, self.height - 112);
+            place(widx::start_scenario, self.width - 176, self.height - 56, 168, 48);
+        }
         self.activatedWidgets &= ~((1 << widx::tab0) | (1 << widx::tab1) | (1 << widx::tab2) | (1 << widx::tab3) | (1 << widx::tab4));
         self.activatedWidgets |= (1ULL << (self.currentTab + static_cast<uint8_t>(widx::tab0)));
     }
@@ -398,9 +436,9 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
                 continue;
             }
 
-            if (y + kRowHeight < rt.y)
+            if (y + rowHeight() < rt.y)
             {
-                y += kRowHeight;
+                y += rowHeight();
                 continue;
             }
             else if (y > rt.y + rt.height)
@@ -412,7 +450,7 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
             auto formatStringId = StringIds::black_stringid;
             if (scenarioInfo == reinterpret_cast<ScenarioIndexEntry*>(self.info))
             {
-                drawingCtx.drawRect(0, y, self.width, kRowHeight - 1, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
+                drawingCtx.drawRect(0, y, self.width, rowHeight() - 1, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
                 formatStringId = StringIds::wcolour2_stringid;
             }
 
@@ -431,7 +469,7 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
             // Completed?
             if (!scenarioInfo->hasFlag(ScenarioIndexFlags::completed))
             {
-                y += kRowHeight;
+                y += rowHeight();
                 continue;
             }
 
@@ -453,7 +491,7 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
                 tr.drawStringCentred(point, Colour::black, formatStringId, args);
             }
 
-            y += kRowHeight;
+            y += rowHeight();
         }
     }
 
@@ -462,6 +500,20 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
     {
         switch (id)
         {
+            case WidgetId{ "start_scenario" }:
+                if (Ui::isMobileUi() && self.info != 0 && self.info != 0xFFFFFFFF)
+                {
+                    const auto* entry = reinterpret_cast<ScenarioManager::ScenarioIndexEntry*>(self.info);
+                    if (SceneManager::isNetworked())
+                    {
+                        GameCommands::do_67(entry->filename);
+                    }
+                    else
+                    {
+                        Scenario::loadAndStart(entry->filename);
+                    }
+                }
+                break;
             case Widx::kClose:
                 WindowManager::close(&self);
                 break;
@@ -507,7 +559,7 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
     // 0x00443EF6
     static void getScrollSize(Window& self, uint32_t, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
     {
-        scrollHeight = ScenarioManager::getScenarioCountByCategory(self.currentTab) * kRowHeight;
+        scrollHeight = ScenarioManager::getScenarioCountByCategory(self.currentTab) * rowHeight();
     }
 
     // 0x00443F32
@@ -515,7 +567,7 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
     {
         auto scenarioCount = ScenarioManager::getScenarioCountByCategory(self.currentTab);
 
-        auto index = y / kRowHeight;
+        auto index = y / rowHeight();
         if (index > scenarioCount)
         {
             return;
@@ -524,6 +576,13 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
         auto* scenarioInfo = ScenarioManager::getNthScenarioFromCategory(self.currentTab, index);
         if (scenarioInfo == nullptr)
         {
+            return;
+        }
+
+        if (Ui::isMobileUi())
+        {
+            self.info = reinterpret_cast<uintptr_t>(scenarioInfo);
+            self.invalidate();
             return;
         }
 
@@ -543,9 +602,13 @@ namespace OpenLoco::Ui::Windows::ScenarioSelect
     // 0x00443FB2
     static void onScrollMouseOver(Window& self, [[maybe_unused]] int16_t x, int16_t y, [[maybe_unused]] uint8_t scroll_index)
     {
+        if (Ui::isMobileUi())
+        {
+            return;
+        }
         auto scenarioCount = ScenarioManager::getScenarioCountByCategory(self.currentTab);
 
-        auto index = y / kRowHeight;
+        auto index = y / rowHeight();
         if (index > scenarioCount)
         {
             return;

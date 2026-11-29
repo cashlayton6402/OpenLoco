@@ -394,6 +394,11 @@ namespace OpenLoco::Ui::Windows
         void setAdjustLandToolSize(uint8_t size);
         void setAdjustWaterToolSize(uint8_t size);
         void setClearAreaToolSize(uint8_t size);
+        int mobileAreaSize();
+        void mobileResizeArea(int delta);
+        void mobileSetCorner(int corner);
+        int mobileCorner();
+        bool mobileAdjust(bool raise);
         void setLastPlacedTree(World::TreeElement* elTree);
         void resetDefaultObjectIds();
     }

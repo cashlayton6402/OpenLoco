@@ -200,6 +200,7 @@ namespace OpenLoco::Ui
         uint16_t rowCount;
         uint16_t var_83C; // unused
         uint16_t rowHeight;
+        uint8_t mobilePage = 0;
         int16_t rowHover = -1;
         union
         {

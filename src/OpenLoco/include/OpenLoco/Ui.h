@@ -19,6 +19,11 @@ namespace OpenLoco::Ui
     enum class WindowType : uint8_t;
     void setTouchInputEnabled(bool enabled);
     bool isTouchInputEnabled();
+    bool isMobileUi();
+    void setTouchBuildPreview(bool ready);
+    bool hasTouchBuildPreview();
+    void requestTouchBuild();
+    bool takeTouchBuildRequest();
     void setTouchCursor(std::optional<Point> point);
     void setTouchToolPosition(std::optional<Point> point);
     void focusTouchKeyboard(WindowType type, uint16_t number, int16_t widgetIndex);

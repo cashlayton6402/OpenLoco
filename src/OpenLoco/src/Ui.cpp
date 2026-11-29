@@ -75,6 +75,26 @@ namespace OpenLoco::Ui
     static SDL_Window* _window;
     static bool _logicalWindowCoordinates = false;
     static bool _touchInputEnabled = false;
+    static bool _touchBuildPreview = false;
+    static bool _touchBuildRequested = false;
+
+    bool isMobileUi() { return Config::get().uiProfile == Config::UiProfile::mobile; }
+    void setTouchBuildPreview(bool ready)
+    {
+        _touchBuildPreview = ready;
+        if (!ready)
+        {
+            _touchBuildRequested = false;
+        }
+    }
+    bool hasTouchBuildPreview() { return _touchBuildPreview; }
+    void requestTouchBuild() { _touchBuildRequested = _touchBuildPreview; }
+    bool takeTouchBuildRequest()
+    {
+        const bool requested = _touchBuildRequested;
+        _touchBuildRequested = false;
+        return requested;
+    }
     static std::optional<Point> _touchCursor;
     static std::optional<Point> _touchToolPosition;
 
@@ -964,6 +984,12 @@ namespace OpenLoco::Ui
         auto toolWindow = WindowManager::find(ToolManager::getToolWindowType(), ToolManager::getToolWindowNumber());
         if (toolWindow != nullptr)
         {
+            // Height changes move the projected surface under a fixed screen
+            // point. Keep the chosen map area until touch input selects again.
+            if (isMobileUi() && hasTouchBuildPreview() && toolWindow->type == WindowType::terraform && toolWindow->currentTab <= 2)
+            {
+                return;
+            }
             // TODO: Use widget ids properly for tools.
             toolWindow->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, x, y);
         }
