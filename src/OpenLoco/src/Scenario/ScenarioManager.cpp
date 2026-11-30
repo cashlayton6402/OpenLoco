@@ -19,6 +19,7 @@
 #include "Ui/ProgressBar.h"
 #include "World/CompanyManager.h"
 #include <OpenLoco/Core/Stream.hpp>
+#include <OpenLoco/Platform/Platform.h>
 #include <OpenLoco/Utility/String.hpp>
 #include <fstream>
 
@@ -145,12 +146,76 @@ namespace OpenLoco::ScenarioManager
         stream.write(reinterpret_cast<const char*>(_scenarioList.data()), sizeof(ScenarioIndexEntry) * _scenarioList.size());
     }
 
+    struct ScenarioFile
+    {
+        fs::directory_entry file;
+        std::string key;
+        bool is_regular_file() const { return file.is_regular_file(); }
+        uintmax_t file_size() const { return file.file_size(); }
+        fs::path path() const { return file.path(); }
+    };
+
+    static std::vector<ScenarioFile> scenarioFiles()
+    {
+        std::vector<ScenarioFile> result;
+        const auto base = Environment::getPathNoWarning(Environment::PathId::scenarios);
+        if (fs::exists(base))
+        {
+            for (const auto& file : fs::directory_iterator(base))
+            {
+                if (file.is_regular_file() && Utility::iequals(file.path().extension().u8string(), ".sc5"))
+                {
+                    result.push_back({ file, file.path().filename().u8string() });
+                }
+            }
+        }
+        const auto mods = Platform::getUserDirectory() / "Mods";
+        if (fs::exists(mods))
+        {
+            for (const auto& pack : fs::directory_iterator(mods))
+            {
+                if (!pack.is_directory() || pack.is_symlink())
+                {
+                    continue;
+                }
+                for (const auto& file : fs::directory_iterator(pack.path()))
+                {
+                    if (!file.is_regular_file() || file.is_symlink() || !Utility::iequals(file.path().extension().u8string(), ".sc5"))
+                    {
+                        continue;
+                    }
+                    const auto key = pack.path().filename().u8string() + "__" + file.path().filename().u8string();
+                    if (key.size() < sizeof(ScenarioIndexEntry::filename))
+                    {
+                        result.push_back({ file, key });
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    fs::path getScenarioPath(const fs::path& key)
+    {
+        if (key.has_root_path())
+        {
+            return key;
+        }
+        for (const auto& candidate : scenarioFiles())
+        {
+            if (candidate.key == key.u8string())
+            {
+                return candidate.path();
+            }
+        }
+        return Environment::getPathNoWarning(Environment::PathId::scenarios) / key;
+    }
+
     // 0x00444574
     static ScenarioFolderState getCurrentScenarioFolderState()
     {
         ScenarioFolderState currentState;
-        const auto scenarioPath = Environment::getPathNoWarning(Environment::PathId::scenarios);
-        for (const auto& file : fs::directory_iterator(scenarioPath, fs::directory_options::skip_permission_denied))
+        for (const auto& file : scenarioFiles())
         {
             if (!file.is_regular_file())
             {
@@ -301,9 +366,8 @@ namespace OpenLoco::ScenarioManager
             entry.flags &= ~ScenarioIndexFlags::flag_0;
         }
 
-        const auto scenarioPath = Environment::getPathNoWarning(Environment::PathId::scenarios);
         auto numScenariosDetected = 0;
-        for (const auto& file : fs::directory_iterator(scenarioPath, fs::directory_options::skip_permission_denied))
+        for (const auto& file : scenarioFiles())
         {
             if (!file.is_regular_file())
             {
@@ -318,7 +382,7 @@ namespace OpenLoco::ScenarioManager
         }
 
         auto currentScenarioOffset = 0;
-        for (const auto& file : fs::directory_iterator(scenarioPath, fs::directory_options::skip_permission_denied))
+        for (const auto& file : scenarioFiles())
         {
             if (!file.is_regular_file())
             {
@@ -335,7 +399,7 @@ namespace OpenLoco::ScenarioManager
             auto currentScenarioProgress = currentScenarioOffset * 225 / numScenariosDetected;
             Ui::ProgressBar::setProgress(currentScenarioProgress);
 
-            const auto u8FileName = file.path().filename().u8string();
+            const auto u8FileName = file.key;
             auto foundId = findScenario(u8FileName);
 
             const auto options = S5::readScenarioOptions(file.path());

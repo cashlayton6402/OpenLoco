@@ -2,6 +2,7 @@
 #include "GameTouch.h"
 #include <OpenLoco/Config.h>
 #include <OpenLoco/Date.h>
+#include <OpenLoco/Entities/EntityManager.h>
 #include <OpenLoco/Game.h>
 #include <OpenLoco/GameCommands/GameCommands.h>
 #include <OpenLoco/Graphics/Gfx.h>
@@ -18,6 +19,7 @@
 #include <OpenLoco/Objects/ObjectManager.h>
 #include <OpenLoco/Objects/RoadObject.h>
 #include <OpenLoco/Objects/TrackObject.h>
+#include <OpenLoco/Objects/VehicleObject.h>
 #include <OpenLoco/SceneManager.h>
 #include <OpenLoco/Ui.h>
 #include <OpenLoco/Ui/Dropdown.h>
@@ -25,6 +27,7 @@
 #include <OpenLoco/Ui/ViewportInteraction.h>
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Ui/Windows/Construction/Construction.h>
+#include <OpenLoco/Vehicles/Vehicle.h>
 #include <OpenLoco/Vehicles/VehicleManager.h>
 #include <OpenLoco/Viewport.hpp>
 #include <OpenLoco/World/Company.h>
@@ -32,6 +35,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -463,6 +467,40 @@ namespace
                 {
                     screenshot(evidence / (signal ? "mobile-signal-preview.png" : road ? "mobile-road-station-preview.png"
                                                                                        : "mobile-rail-station-preview.png"));
+                }
+                if (!signal)
+                {
+                    auto* main = WindowManager::getMainWindow();
+                    const auto camera = main->viewportConfigurations[0];
+                    const auto windowFlags = main->flags;
+                    const auto viewport = *main->viewports[0];
+                    main->viewportZoomSet(ZoomLevel::full, false);
+                    main->viewportCentreOnTile(Construction::getConstructionState().stationGhostPos);
+                    main->flags &= ~WindowFlags::scrollingToLocation;
+                    main->viewportsUpdatePosition();
+                    for (bool catchment : { false, true })
+                    {
+                        if (catchment)
+                        {
+                            World::setMapSelectionFlags(World::MapSelectionFlags::catchmentArea);
+                        }
+                        else
+                        {
+                            World::resetMapSelectionFlag(World::MapSelectionFlags::catchmentArea);
+                        }
+                        const auto started = std::chrono::steady_clock::now();
+                        for (int frame = 0; frame < 20; ++frame)
+                        {
+                            Gfx::render(0, 0, Ui::width(), Ui::height());
+                        }
+                        const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                        std::cout << "TIMING " << (road ? "road" : "rail") << " station catchment=" << catchment << " full-render-ms=" << elapsed / 20 << '\n';
+                    }
+                    screenshot(evidence / (road ? "mobile-road-catchment-closeup.png" : "mobile-rail-catchment-closeup.png"));
+                    *main->viewports[0] = viewport;
+                    main->viewportConfigurations[0] = camera;
+                    main->flags = windowFlags;
+                    main->viewportsUpdatePosition();
                 }
                 tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
                 ticks(engine);
@@ -901,7 +939,35 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
         ticks(engine);
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Dedicated Buy purchases the selected vehicle");
-        check(!WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::vehicle), "Purchase navigates to full vehicle details without overlapping the shop");
+        check(WindowManager::find(WindowType::buildVehicle) && !WindowManager::find(WindowType::vehicle), "Purchase stays in the shop without an overlapping details window");
+        const auto engineCash = CompanyManager::getPlayerCompany()->cash.asInt64();
+        const auto trainId = GameCommands::getLegacyReturnState().lastCreatedVehicleId;
+        build = WindowManager::find(WindowType::buildVehicle);
+        auto carriage = int16_t(-1);
+        for (int i = 0; i < build->rowCount; ++i)
+        {
+            const auto* object = ObjectManager::get<VehicleObject>(build->rowInfo[i]);
+            if (object && object->power == 0)
+            {
+                carriage = build->rowInfo[i];
+                break;
+            }
+        }
+        check(carriage >= 0, "Train shop offers compatible cars after buying the engine");
+        build->rowHover = carriage;
+        for (int i = 0; i < 10; ++i)
+        {
+            const auto before = CompanyManager::getPlayerCompany()->cash.asInt64();
+            tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
+            check(WindowManager::find(WindowType::buildVehicle) && !WindowManager::find(WindowType::vehicle), "Each carriage purchase keeps the shop open");
+            check(CompanyManager::getPlayerCompany()->cash.asInt64() < before, "Each carriage purchase pays once");
+        }
+        auto consist = Vehicles::Vehicle(trainId);
+        check(std::distance(consist.cars.begin(), consist.cars.end()) == 11, "One engine and ten cars share the same train");
+        screenshot(user / "mobile-purchase-stays-open.png");
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() < engineCash, "Only explicit carriage purchases spend money");
+        tap(engine, touch, WindowType::buildVehicle, WidgetId("mobile_shop_view"));
+        check(!WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::vehicle), "View vehicle navigates to full train details");
         screenshot(user / "mobile-purchased-vehicle-details.png");
         WindowManager::closeAllFloatingWindows();
         Windows::VehicleList::open(CompanyManager::getControllingId(), VehicleType::train);
@@ -924,8 +990,14 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         ticks(engine);
         tap(engine, touch, WindowType::topToolbar, WidgetId("build_vehicles_menu"));
         check(!WindowManager::find(WindowType::construction) && WindowManager::find(WindowType::buildVehicle), "Shop replaces construction and cancels its tool");
-        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_cancel"));
-        check(WindowManager::find(WindowType::buildVehicle) == nullptr, "Large Cancel closes the current panel");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("build_vehicles_menu"));
+        check(!WindowManager::find(WindowType::buildVehicle), "Purchase icon toggles the shop closed");
+        for (auto id : { WidgetId("road_menu"), WidgetId("railroad_menu"), WidgetId("terraform_menu"), WidgetId("port_menu") })
+        {
+            tap(engine, touch, WindowType::topToolbar, id);
+            tap(engine, touch, WindowType::topToolbar, id);
+            check(!WindowManager::find(WindowType::construction) && !WindowManager::find(WindowType::terraform), "Each bottom icon toggles its menu closed");
+        }
         WindowManager::closeAllFloatingWindows();
         construction(engine, touch, false, user);
         construction(engine, touch, true, user);

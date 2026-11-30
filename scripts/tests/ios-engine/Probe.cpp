@@ -1,5 +1,6 @@
 #include "EngineSession.h"
 #include "IosEventBridge.h"
+#include "IosModData.h"
 #include <OpenLoco/Config.h>
 #include <OpenLoco/EditorController.h>
 #include <OpenLoco/Entities/EntityManager.h>
@@ -26,6 +27,7 @@
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -94,8 +96,51 @@ int main(int argc, char** argv)
         require(lifecycle == 0 && ordinary == 1, "Drain ordinary input without duplicating immediate lifecycle events");
         std::cout << "PASS modal event bridge lifecycle filtering\n";
         const auto installation = fs::u8path(argv[2]);
+        namespace Mods = OpenLoco::Ios::Mods;
+        const auto storage = OpenLoco::Platform::getUserDirectory();
+        fs::create_directories(storage);
+        auto bridge = Mods::readFile(installation / "ObjData" / "BRDGBRCK.DAT");
+        const auto body = Mods::decode(std::span<const unsigned char>(bridge).subspan(21), bridge[16]);
+        const std::string fixtureName = "TESTBRDG";
+        std::copy(fixtureName.begin(), fixtureName.end(), bridge.begin() + 4);
+        uint32_t checksum = std::rotl(0xF369A75BU ^ bridge[0], 11);
+        for (size_t i = 4; i < 12; ++i)
+        {
+            checksum = std::rotl(checksum ^ bridge[i], 11);
+        }
+        for (auto value : body)
+        {
+            checksum = std::rotl(checksum ^ value, 11);
+        }
+        for (size_t i = 0; i < 4; ++i)
+        {
+            bridge[12 + i] = static_cast<unsigned char>(checksum >> (8 * i));
+        }
+        const auto fixture = storage / "test-bridge.dat";
+        {
+            std::ofstream out(fixture, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bridge.data()), static_cast<std::streamsize>(bridge.size()));
+        }
+        std::atomic_bool cancelled{ false };
+        require(Mods::install(fixture, storage, cancelled).objects == 1, "Import a private real-format bridge fixture");
+        require(Mods::install(installation / "Scenarios" / "Boulder Breakers.SC5", storage, cancelled).scenarios == 1, "Import a real-format scenario fixture");
+        fs::path modScenario;
+        for (const auto& pack : fs::directory_iterator(storage / "Mods"))
+        {
+            for (const auto& file : fs::directory_iterator(pack.path()))
+            {
+                if (file.path().extension() == ".sc5")
+                {
+                    modScenario = pack.path().filename().u8string() + "__" + file.path().filename().u8string();
+                }
+            }
+        }
         engine.start(window, installation);
         frames(engine, 4);
+        const auto bridges = OpenLoco::ObjectManager::getAvailableObjects(OpenLoco::ObjectType::bridge);
+        require(std::any_of(bridges.begin(), bridges.end(), [](const auto& entry) { return entry.object._header.getName() == "TESTBRDG"; }), "Imported bridge is discovered by the native object index");
+        require(fs::is_regular_file(OpenLoco::ScenarioManager::getScenarioPath(modScenario)), "Imported scenario key resolves to its installed pack");
+        std::cout << "PASS mod object indexing and scenario resolution\n";
         require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Reach the real title scene");
         const auto& image = OpenLoco::Gfx::getDrawingEngine().getScreenRT();
         std::set<uint8_t> colours;
@@ -124,7 +169,7 @@ int main(int argc, char** argv)
         require(OpenLoco::Ui::WindowManager::find(OpenLoco::Ui::WindowType::scenarioSelect) != nullptr, "Open scenario selection through callback input");
         screenshot(fs::u8path(argv[1]) / "scenarios.png");
         std::cout << "PASS scenario selection through callback input\n";
-        require(OpenLoco::Scenario::loadAndStart(installation / "Scenarios" / "Boulder Breakers.SC5"), "Load a real scenario");
+        require(OpenLoco::Scenario::loadAndStart(modScenario), "Load a real scenario");
         frames(engine, 8);
         require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::gameplay, "Enter gameplay scene");
         const auto before = OpenLoco::ScenarioManager::getScenarioTicks();

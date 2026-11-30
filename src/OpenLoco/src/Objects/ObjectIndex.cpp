@@ -37,6 +37,7 @@
 #include <OpenLoco/Core/Numerics.hpp>
 #include <OpenLoco/Core/Timer.hpp>
 #include <OpenLoco/Diagnostics/Logging.h>
+#include <OpenLoco/Platform/Platform.h>
 #include <OpenLoco/Utility/String.hpp>
 #include <cstdint>
 #include <fstream>
@@ -483,6 +484,7 @@ namespace OpenLoco::ObjectManager
         addObjectsInFolder(objectPath, true, currentState.install.numObjects);
         const auto customObjectPath = Environment::getPathNoWarning(Environment::PathId::customObjects);
         addObjectsInFolder(customObjectPath, true, currentState.customObjects.numObjects);
+        addObjectsInFolder(Platform::getUserDirectory() / "Mods", true, currentState.customObjects.numObjects);
         std::ranges::sort(_installedObjectList, {}, [](const auto& entry) { return entry._name; });
 
         // New index creation completed. Reset and save result.
@@ -550,7 +552,12 @@ namespace OpenLoco::ObjectManager
         const auto objectPath = Environment::getPathNoWarning(Environment::PathId::objects);
         const auto objectState = getCurrentObjectFolderState(objectPath, true);
         const auto customObjectPath = Environment::getPathNoWarning(Environment::PathId::customObjects);
-        const auto customState = getCurrentObjectFolderState(customObjectPath, true);
+        auto customState = getCurrentObjectFolderState(customObjectPath, true);
+        const auto mods = getCurrentObjectFolderState(Platform::getUserDirectory() / "Mods", true);
+        customState.numObjects += mods.numObjects;
+        customState.totalFileSize += mods.totalFileSize;
+        customState.dateHash ^= mods.dateHash;
+        customState.basePath += "|" + mods.basePath;
 
         const auto currentState = ObjectFoldersState{ vanillaState, objectState, customState };
 

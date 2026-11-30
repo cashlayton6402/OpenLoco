@@ -919,17 +919,40 @@ namespace OpenLoco::Ui::WindowManager
         Ui::Windows::MapToolTip::open();
     }
 
+    static bool isMobilePage(const Window& w)
+    {
+        return w.type == WindowType::construction || w.type == WindowType::terraform
+            || (!w.hasFlags(WindowFlags::stickToBack | WindowFlags::stickToFront)
+                && w.type != WindowType::dropdown && w.type != WindowType::error);
+    }
+
+    void closeMobilePagesExcept(WindowType keep)
+    {
+        if (!Ui::isMobileUi() || !SceneManager::isPlayMode())
+        {
+            return;
+        }
+        close(WindowType::dropdown);
+        for (size_t i = 0; i < _windows.size();)
+        {
+            auto& w = _windows[i];
+            if (isMobilePage(w) && w.type != keep)
+            {
+                close(&w);
+                i = 0;
+            }
+            else
+            {
+                ++i;
+            }
+        }
+    }
+
     void dispatchUpdateAll()
     {
         if (Ui::isMobileUi() && SceneManager::isPlayMode())
         {
-            // Apply navigation after input callbacks have returned: closing a window
-            // during another window's callback would invalidate static-vector references.
-            const auto isPage = [](const Window& w) {
-                return !w.hasFlags(WindowFlags::stickToBack | WindowFlags::stickToFront)
-                    && w.type != WindowType::dropdown && w.type != WindowType::error;
-            };
-            const auto top = std::find_if(_windows.rbegin(), _windows.rend(), isPage);
+            const auto top = std::find_if(_windows.rbegin(), _windows.rend(), isMobilePage);
             if (top != _windows.rend())
             {
                 const auto type = top->type;
@@ -937,7 +960,7 @@ namespace OpenLoco::Ui::WindowManager
                 for (size_t i = 0; i < _windows.size();)
                 {
                     auto& w = _windows[i];
-                    if (isPage(w) && (w.type != type || w.number != number))
+                    if (isMobilePage(w) && (w.type != type || w.number != number))
                     {
                         close(&w);
                         i = 0;

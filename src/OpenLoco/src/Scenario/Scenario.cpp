@@ -289,8 +289,7 @@ namespace OpenLoco::Scenario
         fs::path fullPath = path;
         if (!fullPath.has_root_path())
         {
-            auto scenarioPath = Environment::getPath(Environment::PathId::scenarios);
-            fullPath = scenarioPath / path;
+            fullPath = ScenarioManager::getScenarioPath(path);
         }
 
         Audio::pauseSound();

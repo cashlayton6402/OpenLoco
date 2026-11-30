@@ -4,6 +4,7 @@
 #include "IosGameDataImporter.h"
 #include "IosGameInput.h"
 #include "IosLayoutChecks.h"
+#include "IosModImporter.h"
 #include "IosSetupSmoke.h"
 #include "IosViewGeometry.h"
 #include <OpenLoco/Audio/Audio.h>
@@ -40,12 +41,15 @@
 @property (nonatomic, strong) OpenLocoGameDataImporter* importer;
 @property (nonatomic) BOOL automatedCheck;
 @property (nonatomic, strong) UIButton* playButton;
+@property (nonatomic, strong) UIButton* modButton;
+@property (nonatomic, strong) OpenLocoModImporter* modImporter;
 @property (nonatomic) BOOL startRequested;
 - (void)checkGameData;
 - (void)cancelCheck;
 - (void)retryCheck;
 - (void)dismissGameData;
 - (void)playGame;
+- (void)importMods;
 @end
 
 @implementation OpenLocoSetupController
@@ -99,7 +103,14 @@
     self.playButton.enabled = NO;
     self.playButton.hidden = self.automatedCheck;
     [self.playButton addTarget:self action:@selector(playGame) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.playButton, self.checkButton, cancelImport ]];
+    self.modButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.modButton.configuration = [UIButtonConfiguration filledButtonConfiguration];
+    [self.modButton setTitle:@"Import mods" forState:UIControlStateNormal];
+    self.modButton.accessibilityIdentifier = @"setup.mods";
+    self.modButton.hidden = self.automatedCheck;
+    [self.modButton addTarget:self action:@selector(importMods) forControlEvents:UIControlEventTouchUpInside];
+    self.modImporter = [[OpenLocoModImporter alloc] initWithHost:self status:self.statusLabel];
+    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.playButton, self.checkButton, cancelImport, self.modButton ]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 24;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -148,9 +159,17 @@
     }
 }
 
+- (void)importMods
+{
+    if (!self.importer.busy && !self.automatedCheck)
+    {
+        [self.modImporter chooseFile];
+    }
+}
+
 - (void)playGame
 {
-    if (!self.automatedCheck && self.importer.installed && !self.importer.busy && self.presentedViewController == nil)
+    if (!self.automatedCheck && self.importer.installed && !self.importer.busy && !self.modImporter.busy && self.presentedViewController == nil)
     {
         self.startRequested = YES;
     }
@@ -158,6 +177,10 @@
 
 - (void)checkGameData
 {
+    if (self.modImporter.busy)
+    {
+        return;
+    }
     if (!self.automatedCheck)
     {
         [self.importer chooseFolder];
@@ -716,13 +739,16 @@ SDL_AppResult SDL_AppIterate(void* appstate)
     }
     if (!app.smokeTest && !app.engine.running() && !app.startQueued)
     {
-        app.setup.playButton.enabled = app.setup.importer.installed && !app.setup.importer.busy;
+        app.setup.playButton.enabled = app.setup.importer.installed && !app.setup.importer.busy && !app.setup.modImporter.busy;
+        app.setup.modButton.enabled = !app.setup.importer.busy && !app.setup.modImporter.busy;
+        app.setup.checkButton.enabled = !app.setup.modImporter.busy;
         if (app.setup.startRequested)
         {
             app.setup.startRequested = NO;
             app.startQueued = true;
             app.setup.playButton.enabled = NO;
             app.setup.checkButton.enabled = NO;
+            app.setup.modButton.enabled = NO;
             app.setup.statusLabel.text = @"Starting the game. Loading objects and scenarios…";
             return SDL_APP_CONTINUE; // Let UIKit display the loading state first.
         }

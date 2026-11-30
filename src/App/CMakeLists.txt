@@ -1,6 +1,10 @@
+find_package(ZLIB REQUIRED)
 if (OPENLOCO_IOS)
     set(private_files
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Main.Ios.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosModImporter.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosModImporter.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/IosModData.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameData.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameDataImporter.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/IosGameDataImporter.mm"
@@ -18,6 +22,7 @@ list(APPEND private_files "${CMAKE_CURRENT_SOURCE_DIR}/src/EngineSession.h" "${C
 
 set(private_link_libraries
     OpenLoco
+    ZLIB::ZLIB
     SDL3::SDL3
     $<$<PLATFORM_ID:Windows>:Resources>
     $<$<BOOL:${MINGW}>:version>
@@ -125,3 +130,10 @@ else()
         PROPERTY MACOSX_PACKAGE_LOCATION "Resources/objects"
     )
 endif ()
+
+if(OPENLOCO_BUILD_TESTS AND NOT OPENLOCO_IOS)
+    add_executable(ModImportTests "${CMAKE_SOURCE_DIR}/scripts/tests/ios-smoke/Mods.cpp")
+    target_link_libraries(ModImportTests PRIVATE ZLIB::ZLIB OpenLocoCommonInterface)
+    target_include_directories(ModImportTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME ModImportTests COMMAND ModImportTests)
+endif()

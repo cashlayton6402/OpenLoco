@@ -9,6 +9,7 @@
     },
     "gtest",
     "libpng",
+    "zlib",
     "openal-soft",
     "yaml-cpp",
     "fmt",

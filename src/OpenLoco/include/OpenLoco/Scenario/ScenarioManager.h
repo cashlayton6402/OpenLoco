@@ -3,6 +3,7 @@
 #include "Objects/Object.h"
 #include "Types.hpp"
 #include <OpenLoco/Core/EnumFlags.hpp>
+#include <OpenLoco/Core/FileSystem.hpp>
 #include <cstddef>
 #include <cstdint>
 
@@ -51,6 +52,7 @@ namespace OpenLoco::ScenarioManager
     static_assert(offsetof(ScenarioIndexEntry, flags) == 0x264);
     static_assert(sizeof(ScenarioIndexEntry) == 0x4478);
 
+    fs::path getScenarioPath(const fs::path& key);
     bool hasScenariosForCategory(uint8_t category);
     bool hasScenarioInCategory(uint8_t category, ScenarioIndexEntry* scenario);
     uint16_t getScenarioCountByCategory(uint8_t category);

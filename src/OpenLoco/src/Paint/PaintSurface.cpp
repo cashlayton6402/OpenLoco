@@ -1679,21 +1679,13 @@ namespace OpenLoco::Paint
             }
         }
 
-        if (World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea))
+        if (elSurface.water() == 0 && World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea)
+            && isWithinCatchmentDisplay(session.getUnkPosition()))
         {
-            if (isWithinCatchmentDisplay(session.getUnkPosition()))
-            {
-                const auto waterSurface = getWaterSurface(elSurface, selfDescriptor.slope);
-                const auto waterDisplaySlope = kSlopeToDisplaySlope[waterSurface.slope];
-                const auto imageId = ImageId(kCatchmentFromSlope[waterDisplaySlope], Colour::darkBlue);
-
-                // TODO: Push/pop last ps?
-                auto* lastPs = session.getLastPS();
-
-                session.addToPlotListAsParent(imageId, { 0, 0, waterSurface.height }, { 32, 32, 1 });
-
-                session.setLastPS(lastPs);
-            }
+            // Attach to the terrain instead of sorting a second map object per
+            // square. This path is shared by every station type.
+            const auto imageId = ImageId(kCatchmentFromSlope[displaySlope], Colour::darkBlue);
+            session.attachToPrevious(imageId, { 0, 0 });
         }
 
         if ((session.getViewFlags() & Ui::ViewportFlags::gridlines_on_landscape) != Ui::ViewportFlags::none
@@ -1823,6 +1815,16 @@ namespace OpenLoco::Paint
             const auto imageId = ImageId(waterObj->image).withIndexOffset(shape + 35).withBlend(ExtColour::water);
 
             session.addToPlotListAsParent(imageId, { 0, 0, waterHeight }, { 32, 32, -1 });
+
+            if (World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea)
+                && isWithinCatchmentDisplay(session.getUnkPosition()))
+            {
+                // Ports can highlight water too. Keep the overlay on the water
+                // surface, without adding another depth-sorted parent.
+                const auto selectedSurface = getWaterSurface(elSurface, selfDescriptor.slope);
+                const auto selectedSlope = kSlopeToDisplaySlope[selectedSurface.slope];
+                session.attachToPrevious(ImageId(kCatchmentFromSlope[selectedSlope], Colour::darkBlue), { 0, static_cast<int16_t>(waterHeight - selectedSurface.height) });
+            }
 
             const auto attachedImage = ImageId(waterObj->image).withIndexOffset(shape + 30);
             session.attachToPrevious(attachedImage, { 0, 0 });

@@ -2588,3 +2588,5 @@ strings:
   2533: "Mobile menu colour"
   2534: "Mobile menu opacity"
   2535: "{UINT16 RAW}%"
+  2540: "New vehicle"
+  2541: "View vehicle"

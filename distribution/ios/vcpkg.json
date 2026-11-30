@@ -5,6 +5,7 @@
   "dependencies": [
     "fmt",
     "libpng",
+    "zlib",
     "yaml-cpp",
     { "name": "sdl3", "default-features": false },
     "openal-soft"

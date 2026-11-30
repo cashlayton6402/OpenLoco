@@ -1368,6 +1368,25 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
     {
         if (Ui::isMobileUi() && widgetIndex >= widx::mobile_settings)
         {
+            WindowType page = WindowType::undefined;
+            switch (widgetIndex)
+            {
+                case widx::mobile_settings: page = WindowType::options; break;
+                case widx::mobile_companies:
+                case widx::mobile_charts: page = WindowType::companyList; break;
+                case widx::mobile_messages: page = WindowType::messages; break;
+                case widx::mobile_map: page = WindowType::map; break;
+                case widx::mobile_profile:
+                case widx::mobile_balance:
+                case widx::mobile_date:
+                case widx::mobile_status: page = WindowType::company; break;
+            }
+            if (page != WindowType::undefined)
+            {
+                WindowManager::closeMobilePagesExcept(page);
+                self.mobilePage = 0;
+            }
+
             if (widgetIndex >= widx::mobile_terrain_clear && widgetIndex <= widx::mobile_terrain_trees)
             {
                 if (auto* terrain = WindowManager::find(WindowType::terraform))
@@ -1531,6 +1550,28 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
     {
         if (Ui::isMobileUi())
         {
+            const bool dock = widgetIndex == widx::build_vehicles_menu || widgetIndex == widx::road_menu
+                || widgetIndex == widx::railroad_menu || widgetIndex == widx::port_menu || widgetIndex == widx::terraform_menu;
+            if (dock)
+            {
+                const auto* construction = WindowManager::find(WindowType::construction);
+                const auto& state = Construction::getConstructionState();
+                const bool road = construction && (state.byte_1136063 & 0xC0) == 0 && (state.trackType & 0x80) != 0;
+                const bool rail = construction && (state.byte_1136063 & 0xC0) == 0 && (state.trackType & 0x80) == 0;
+                const bool same = widgetIndex == widx::build_vehicles_menu ? WindowManager::find(WindowType::buildVehicle) != nullptr
+                    : widgetIndex == widx::road_menu                       ? road
+                    : widgetIndex == widx::railroad_menu                   ? rail
+                    : widgetIndex == widx::terraform_menu                  ? WindowManager::find(WindowType::terraform) != nullptr
+                                                                           : self.mobilePage == 1 || (construction && (state.byte_1136063 & 0xC0) != 0)
+                        || (WindowManager::find(WindowType::industryList) && WindowManager::find(WindowType::industryList)->currentTab == 1);
+                ToolManager::toolCancel();
+                WindowManager::closeMobilePagesExcept(WindowType::undefined);
+                self.mobilePage = 0;
+                if (same)
+                {
+                    return;
+                }
+            }
             if (widgetIndex == widx::port_menu)
             {
                 self.mobilePage ^= 1;
@@ -1564,7 +1605,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                     {
                         if (widgetIndex == widx::road_menu)
                         {
-                            roadMenuMouseDown(*toolbar, widgetIndex);
+                            Construction::openWithFlags(getGameState().defaultRoadObjectId);
                         }
                         else
                         {
@@ -1590,6 +1631,8 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
             switch (widgetIndex)
             {
                 case widx::vehicles_menu:
+                    WindowManager::closeMobilePagesExcept(WindowType::vehicleList);
+                    self.mobilePage = 0;
                     if (WindowManager::find(WindowType::vehicleList))
                     {
                         WindowManager::close(WindowType::vehicleList);
@@ -1600,6 +1643,8 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                     }
                     return;
                 case widx::stations_menu:
+                    WindowManager::closeMobilePagesExcept(WindowType::stationList);
+                    self.mobilePage = 0;
                     if (WindowManager::find(WindowType::stationList))
                     {
                         WindowManager::close(WindowType::stationList);

@@ -869,6 +869,25 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     // 0x4C3576
     static void onMouseUp(Ui::Window& window, WidgetIndex_t widgetIndex, const WidgetId id)
     {
+        if (Ui::isMobileUi() && id == WidgetId("mobile_shop_new"))
+        {
+            _buildTargetVehicle = -1;
+            sub_4B92A5(window);
+            window.invalidate();
+            return;
+        }
+        if (Ui::isMobileUi() && id == WidgetId("mobile_shop_view"))
+        {
+            if (_buildTargetVehicle != -1)
+            {
+                auto* vehicle = EntityManager::get<Vehicles::VehicleBase>(EntityId(_buildTargetVehicle));
+                if (vehicle != nullptr)
+                {
+                    Vehicle::Details::open(vehicle);
+                }
+            }
+            return;
+        }
         if (Ui::isMobileUi() && id == WidgetId("mobile_shop_filters"))
         {
             window.mobilePage ^= 1;
@@ -1334,7 +1353,13 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
         }
 
         const auto vehicleId = _buildTargetVehicle == -1 ? GameCommands::getLegacyReturnState().lastCreatedVehicleId : EntityId(_buildTargetVehicle);
-        if (_buildTargetVehicle == -1 || Ui::isMobileUi())
+        if (Ui::isMobileUi())
+        {
+            // Keep the shop open while assembling a consist. Its explicit target
+            // survives without an editing window underneath it.
+            _buildTargetVehicle = enumValue(vehicleId);
+        }
+        else if (_buildTargetVehicle == -1)
         {
             auto vehicle = EntityManager::get<Vehicles::VehicleBase>(vehicleId);
             Vehicle::Details::open(vehicle);
@@ -1565,15 +1590,27 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             window.widgets[widx::buy_vehicle].hidden = window.rowHover == -1;
             window.widgets[widx::buy_vehicle].text = StringIds::keyboard_numpad_plus;
             const WidgetId filtersId("mobile_shop_filters");
-            if (window.widgets.back().id != filtersId)
+            if (window.widgets.size() == widx::buy_vehicle + 1)
             {
                 window.widgets.push_back(Widgets::Button(filtersId, { listRight - 44, 0 }, { 40, 28 }, WindowColour::secondary, StringIds::filterComponents));
+                window.widgets.push_back(Widgets::Button(WidgetId("mobile_shop_new"), { 0, 0 }, { 112, 40 }, WindowColour::secondary, StringIds::mobile_new_vehicle));
+                window.widgets.push_back(Widgets::Button(WidgetId("mobile_shop_view"), { 0, 0 }, { 112, 40 }, WindowColour::secondary, StringIds::mobile_view_vehicle));
             }
-            auto& filters = window.widgets.back();
+            auto& filters = window.widgets[widx::buy_vehicle + 1];
             filters.left = listRight - 44;
             filters.right = listRight - 4;
             filters.top = 0;
             filters.bottom = 27;
+            for (int i = 0; i < 2; ++i)
+            {
+                auto& action = window.widgets[widx::buy_vehicle + 2 + i];
+                const int actionWidth = (width - listRight - 24) / 2;
+                action.left = listRight + 8 + i * (actionWidth + 8);
+                action.right = action.left + actionWidth - 1;
+                action.top = height - 112;
+                action.bottom = action.top + 39;
+                action.hidden = _buildTargetVehicle == -1;
+            }
         }
     }
 

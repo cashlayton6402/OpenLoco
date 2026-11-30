@@ -2264,6 +2264,9 @@ namespace OpenLoco::StringIds
     constexpr StringId temporary_object_load_str_15 = 8207;
     constexpr StringId object_strings_begin = 8208;
 
+    constexpr StringId mobile_new_vehicle = 2540;
+    constexpr StringId mobile_view_vehicle = 2541;
+
     constexpr StringId buffer_337 = StringManager::kBufferStringsStart + 0;
     constexpr StringId buffer_338 = StringManager::kBufferStringsStart + 1;
     constexpr StringId buffer_1250 = StringManager::kBufferStringsStart + 2;
