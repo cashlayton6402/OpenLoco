@@ -130,6 +130,10 @@ namespace OpenLoco::SceneManager
             case SceneId::gameplay:
                 break;
             case SceneId::editor:
+                if (getPendingScene() != SceneId::editor)
+                {
+                    removeSceneFlags(Flags::editor);
+                }
                 break;
         }
     }

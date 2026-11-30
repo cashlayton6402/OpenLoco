@@ -268,6 +268,7 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
             cState.y = newPosition.y;
             cState.constructionZ = newPosition.z;
             cState.constructionRotation = trackSize.rotationEnd;
+            Ui::followTouchConstruction(newPosition);
             resetGhostVisibilityFlags();
             cState.constructionArrowFrameNum = 0;
             if (cState.lastSelectedTrackPiece >= 9)
@@ -319,6 +320,7 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
         cState.y = newPosition.y;
         cState.constructionZ = newPosition.z;
         cState.constructionRotation = trackSize.rotationEnd;
+        Ui::followTouchConstruction(newPosition);
         resetGhostVisibilityFlags();
         cState.constructionArrowFrameNum = 0;
         if (cState.lastSelectedTrackPiece >= 9)

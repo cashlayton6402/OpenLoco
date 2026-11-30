@@ -146,8 +146,8 @@ namespace OpenLoco::Gui
             {
                 window->viewports[0]->width = uiWidth;
                 window->viewports[0]->height = uiHeight;
-                window->viewports[0]->viewWidth = window->viewports[0]->zoom.applyTo(uiWidth);
-                window->viewports[0]->viewHeight = window->viewports[0]->zoom.applyTo(uiHeight);
+                window->viewports[0]->viewWidth = static_cast<int32_t>(window->viewports[0]->zoom.applyTo(uiWidth) * window->viewports[0]->smoothScale);
+                window->viewports[0]->viewHeight = static_cast<int32_t>(window->viewports[0]->zoom.applyTo(uiHeight) * window->viewports[0]->smoothScale);
             }
         }
     }

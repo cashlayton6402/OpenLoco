@@ -325,7 +325,16 @@ namespace OpenLoco::Ui::Dropdown
                         {
                             imageId++;
                         }
-                        drawingCtx.drawImage(ZoomLevel::full, x, y, imageId);
+                        if (Ui::isTouchInputEnabled() && ImageId::fromUInt32(imageId).getIndex() >= ImageIds::colour_swatch_recolourable
+                            && ImageId::fromUInt32(imageId).getIndex() <= ImageIds::colour_swatch_recolourable_raised + 1)
+                        {
+                            const auto colour = ImageId::fromUInt32(imageId).getPrimary();
+                            drawingCtx.fillRect(x + 3, y + 3, x + _dropdownItemWidth - 5, y + _dropdownItemHeight - 5, Colours::getShade(colour, 6), Gfx::RectFlags::none);
+                        }
+                        else
+                        {
+                            drawingCtx.drawImage(ZoomLevel::full, x, y, imageId);
+                        }
                     }
                 }
                 else

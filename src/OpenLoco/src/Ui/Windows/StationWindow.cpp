@@ -1199,6 +1199,14 @@ namespace OpenLoco::Ui::Windows::Station
     // 0x00491BC6
     void sub_491BC6()
     {
+        if (Ui::isTouchInputEnabled())
+        {
+            // Catchment previews used to scan the whole map and enqueue one
+            // invalidation per highlighted tile. A single redraw includes both
+            // old and new highlights and avoids that work for every station module.
+            Gfx::invalidateScreen();
+            return;
+        }
         TileLoop tileLoop;
 
         for (uint32_t posId = 0; posId < kMapSize; posId++)

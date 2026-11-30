@@ -189,7 +189,13 @@ namespace OpenLoco::Config
         _config.cashPopupRendering = config["cashPopupRendering"].as<bool>(true);
         _config.uiProfile = config["uiProfile"].as<UiProfile>(UiProfile::classic);
         _config.mobileMenuColour = std::clamp(config["mobileMenuColour"].as<int>(1), 0, 30);
-        _config.mobileMenuOpacity = std::clamp(config["mobileMenuOpacity"].as<int>(90), 0, 100);
+        _config.mobileMenuOpacity = std::clamp(config["mobileMenuOpacity"].as<int>(100), 0, 100);
+        if (!config["mobileMenuSurfaceVersion"] && _config.mobileMenuOpacity == 90)
+        {
+            // Replace the first Mobile build's translucent default once. Custom
+            // opacity values remain intact, and 90% remains selectable afterwards.
+            _config.mobileMenuOpacity = 100;
+        }
         _config.edgeScrolling = config["edgeScrolling"].as<bool>(true);
         _config.edgeScrollingSpeed = config["edgeScrollingSpeed"].as<int32_t>(12);
         _config.invertRightMouseViewPan = config["invertRightMouseViewPan"].as<bool>(false);
@@ -334,6 +340,7 @@ namespace OpenLoco::Config
         node["uiProfile"] = _config.uiProfile;
         node["mobileMenuColour"] = static_cast<int>(_config.mobileMenuColour);
         node["mobileMenuOpacity"] = static_cast<int>(_config.mobileMenuOpacity);
+        node["mobileMenuSurfaceVersion"] = 1;
         node["edgeScrolling"] = _config.edgeScrolling;
         node["edgeScrollingSpeed"] = _config.edgeScrollingSpeed;
         node["toolbarAutoMenu"] = _config.toolbarAutoMenu;

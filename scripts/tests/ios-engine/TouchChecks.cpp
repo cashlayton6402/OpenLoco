@@ -11,6 +11,7 @@
 #include <OpenLoco/Input.h>
 #include <OpenLoco/Localisation/Formatting.h>
 #include <OpenLoco/Map/MapSelection.h>
+#include <OpenLoco/Map/StationElement.h>
 #include <OpenLoco/Map/SurfaceElement.h>
 #include <OpenLoco/Map/TileManager.h>
 #include <OpenLoco/Objects/IndustryObject.h>
@@ -24,10 +25,14 @@
 #include <OpenLoco/Ui/ViewportInteraction.h>
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Ui/Windows/Construction/Construction.h>
+#include <OpenLoco/Vehicles/VehicleManager.h>
+#include <OpenLoco/Viewport.hpp>
 #include <OpenLoco/World/Company.h>
 #include <OpenLoco/World/CompanyManager.h>
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -335,6 +340,43 @@ namespace
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Confirmed placement pays actual construction cost");
         if (Ui::isMobileUi())
         {
+            std::vector<World::Pos3> stationRail;
+            if (!road)
+            {
+                for (int i = 0; i < 4; ++i)
+                {
+                    const auto& state = Construction::getConstructionState();
+                    stationRail.emplace_back(state.x, state.y, state.constructionZ);
+                    // Give the isolated fixture a level five-module station bed.
+                    // Fractional zoom can select a different hillside from the native
+                    // zoom fixture; a slope failure is not an auto-advance failure.
+                    auto* surface = World::TileManager::get(World::Pos2{ state.x, state.y }).surface();
+                    surface->setBaseZ(state.constructionZ / World::kSmallZStep);
+                    surface->setClearZ(state.constructionZ / World::kSmallZStep);
+                    surface->setSlope(0);
+                    surface->setWater(0);
+                    const auto rails = transportCount();
+                    auto* main = WindowManager::getMainWindow();
+                    if (i == 0)
+                    {
+                        // Put the next section close to the screen edge, then build
+                        // through the real toolbar rather than calling camera follow directly.
+                        const auto* vp = main->viewports[0];
+                        const auto map = World::gameToScreen(stationRail.back(), WindowManager::getCurrentRotation());
+                        main->viewportConfigurations[0].savedViewX = map.x - static_cast<int>((Ui::width() - 40 - vp->x) * vp->zoom.applyTo(1) * vp->smoothScale);
+                        main->viewportsUpdatePosition();
+                    }
+                    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
+                    check(transportCount() == rails + 1, "Create each real rail in the five-module station fixture");
+                    if (i == 0)
+                    {
+                        const auto& nextState = Construction::getConstructionState();
+                        const auto point = main->viewports[0]->viewportToWindow(World::gameToScreen(World::Pos3{ nextState.x, nextState.y, nextState.constructionZ }, WindowManager::getCurrentRotation()));
+                        check(point.x > 100 && point.x < Ui::width() - 100 && point.y > 100 && point.y < Ui::height() - 100, "Construction camera follows the next rail away from the screen edge");
+                        screenshot(evidence / "mobile-build-camera-follow.png");
+                    }
+                }
+            }
             for (const bool signal : { false, true })
             {
                 if (road && signal)
@@ -369,7 +411,13 @@ namespace
                 tap(engine, touch, WindowType::construction, WidgetId(signal ? "tab_signal" : "tab_station"));
                 const auto startCash = CompanyManager::getPlayerCompany()->cash.asInt64();
                 const auto flag = signal ? Construction::GhostVisibilityFlags::signal : Construction::GhostVisibilityFlags::station;
-                bool found = false;
+                if (!road && !signal && stationRail.size() > 1)
+                {
+                    const auto point = WindowManager::getMainWindow()->viewports[0]->viewportToWindow(World::gameToScreen(stationRail[1] + World::Pos3{ 16, 16, 0 }, WindowManager::getCurrentRotation()));
+                    queueTap(touch, { static_cast<float>(point.x), static_cast<float>(point.y) });
+                    ticks(engine);
+                }
+                bool found = !road && !signal && Construction::Common::hasGhostVisibilityFlag(flag);
                 Ios::TouchPoint chosen{};
                 for (int dy = -12; dy <= 12 && !found; dy += 4)
                 {
@@ -389,6 +437,18 @@ namespace
                 check(found, signal ? "Signal ghost is visible" : "Station ghost is visible");
                 if (signal)
                 {
+                    const auto* signalWindow = WindowManager::find(WindowType::construction);
+                    for (const auto id : { WidgetId("auto_mode"), WidgetId("step_label"), WidgetId("step_value"), WidgetId("step_decrease"), WidgetId("step_increase") })
+                    {
+                        const auto widget = std::find_if(signalWindow->widgets.begin(), signalWindow->widgets.end(), [&](const auto& w) { return w.id == id; });
+                        check(widget != signalWindow->widgets.end() && widget->bottom <= signalWindow->height - 182, "Signal repeat/step controls leave a clear gap above construction information");
+                    }
+                    const auto anchor = Construction::getConstructionState().signalGhostPos;
+                    const bool alternative = Construction::getConstructionState().signalList[1] != 0xFF;
+                    tap(engine, touch, WindowType::construction, WidgetId("signal_dropdown"));
+                    queueTap(touch, row(alternative ? 1 : 0));
+                    ticks(engine);
+                    check(Construction::Common::hasGhostVisibilityFlag(flag) && Construction::getConstructionState().signalGhostPos == anchor, "Changing signal type preserves and revalidates its rail anchor");
                     const std::pair<const char*, uint16_t> directions[] = { { "single_direction", 0x8000 }, { "mobile_signal_reverse", 0x4000 }, { "both_directions", 0xC000 } };
                     for (const auto& [id, sides] : directions)
                     {
@@ -407,6 +467,38 @@ namespace
                 tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
                 ticks(engine);
                 check(CompanyManager::getPlayerCompany()->cash.asInt64() < startCash, "Explicit Build places station/signal and pays cost");
+                if (!road && !signal)
+                {
+                    const auto countStations = []() {
+                        int count = 0;
+                        for (int16_t y = 0; y < World::kMapRows; ++y)
+                        {
+                            for (int16_t x = 0; x < World::kMapColumns; ++x)
+                            {
+                                for (const auto& element : World::TileManager::get(World::TilePos2{ x, y }))
+                                {
+                                    const auto* station = element.as<World::StationElement>();
+                                    count += station && !station->isGhost();
+                                }
+                            }
+                        }
+                        return count;
+                    };
+                    const int first = countStations();
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        std::cerr << "CHECK station chain i=" << i << " stations=" << countStations() << " ready=" << Ui::hasTouchBuildPreview() << " ghost=" << Construction::Common::hasGhostVisibilityFlag(flag) << " cost=" << Construction::getConstructionState().stationCost << "\n";
+                        if (!Ui::hasTouchBuildPreview())
+                        {
+                            screenshot(evidence / "station-chain-failure.png");
+                        }
+                        check(Ui::hasTouchBuildPreview(), "Next station module is previewed without another map contact");
+                        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
+                        check(countStations() == first + i + 1, "Each repeated Build places exactly one station module");
+                    }
+                    check(!Ui::hasTouchBuildPreview(), "Station advance stops when both connected ends are exhausted");
+                    screenshot(evidence / "mobile-station-chain.png");
+                }
             }
         }
         if (Ui::isMobileUi())
@@ -494,13 +586,39 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         check(main->viewportConfigurations[0].savedViewX < beforeX, "Drag pans the map with the finger");
         main->viewportZoomOut(false);
         const auto zoom = main->viewports[0]->zoom;
+        const auto viewWidth = main->viewports[0]->viewWidth;
         finger(touch, SDL_EVENT_FINGER_DOWN, { 400, 400 }, 10);
         finger(touch, SDL_EVENT_FINGER_DOWN, { 500, 400 }, 11);
         finger(touch, SDL_EVENT_FINGER_MOTION, { 550, 400 }, 11);
         finger(touch, SDL_EVENT_FINGER_UP, { 550, 400 }, 11);
         finger(touch, SDL_EVENT_FINGER_UP, { 400, 400 }, 10);
         ticks(engine);
-        check(main->viewports[0]->zoom < zoom, "Pinch out zooms in");
+        check(main->viewports[0]->viewWidth < viewWidth, "Pinch out zooms in");
+        main->viewportZoomSet(zoom, false);
+        ticks(engine);
+        finger(touch, SDL_EVENT_FINGER_DOWN, { 400, 400 }, 10);
+        finger(touch, SDL_EVENT_FINGER_DOWN, { 500, 400 }, 11);
+        for (int i = 1; i <= 12; ++i)
+        {
+            const auto before = main->viewports[0]->viewWidth;
+            finger(touch, SDL_EVENT_FINGER_MOTION, { 500.0f + i, 400 }, 11);
+            ticks(engine, 1);
+            const auto after = main->viewports[0]->viewWidth;
+            check(after < before && after > before * 0.95f, "Slow pinch changes the view by small increments without a native zoom jump");
+            const Point point{ 450, 400 };
+            const auto projected = main->viewports[0]->windowToViewport(point);
+            const auto roundtrip = main->viewports[0]->viewportToWindow(projected);
+            check(std::abs(roundtrip.x - point.x) <= 1 && std::abs(roundtrip.y - point.y) <= 1, "Fractional zoom uses consistent rendering and hit-test transforms");
+            if (i == 6 || i == 12)
+            {
+                screenshot(user / (i == 6 ? "smooth-pinch-middle.png" : "smooth-pinch-end.png"));
+            }
+        }
+        finger(touch, SDL_EVENT_FINGER_UP, { 512, 400 }, 11);
+        finger(touch, SDL_EVENT_FINGER_UP, { 400, 400 }, 10);
+        ticks(engine);
+        screenshot(user / "smooth-pinch-released.png");
+        std::cout << "PASS continuous slow pinch, release persistence and coordinate transforms\n";
         std::cout << "PASS raw-touch viewport drag and two-finger zoom\n";
         SceneManager::setPauseFlag(PauseFlags::player);
         construction(engine, touch, false);
@@ -521,12 +639,33 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         Config::read();
         check(Config::get().mobileMenuColour == 2 && Config::get().mobileMenuOpacity == 100, "Menu colour and opacity survive preference reload");
         screenshot(user / "mobile-appearance-settings.png");
-        appearance(engine, touch, 1, 4);
+        tap(engine, touch, WindowType::options, WidgetId("mobile_menu_colour"));
+        screenshot(user / "mobile-colour-palette.png");
+        queueTap(touch, paletteCell(2));
+        ticks(engine);
+        appearance(engine, touch, 1, 5);
         check(!WindowManager::find(WindowType::timePanel), "Mobile replaces Classic status panels");
         screenshot(user / "profile-settings.png");
         tap(engine, touch, WindowType::options, WidgetId("close_button"));
         check(WindowManager::findAt(500, 450)->type == WindowType::main, "Mobile HUD leaves the map interactive");
         screenshot(user / "mobile-hud.png");
+        // Unremapped primary-colour entries are white placeholders in the display
+        // palette. The three legacy button-face glyphs must use the grey ramp.
+        const auto* toolbar = WindowManager::find(WindowType::topToolbar);
+        const auto& hudFrame = Gfx::getDrawingEngine().getScreenRT();
+        for (const auto id : { WidgetId("stations_menu"), WidgetId("port_menu"), WidgetId("terraform_menu") })
+        {
+            const auto widget = std::find_if(toolbar->widgets.begin(), toolbar->widgets.end(), [&](const auto& w) { return w.id == id; });
+            check(widget != toolbar->widgets.end() && !widget->hidden, "Legacy toolbar glyph is visible");
+            for (int y = widget->top + 5; y <= widget->bottom - 5; ++y)
+            {
+                for (int x = widget->left + 5; x <= widget->right - 5; ++x)
+                {
+                    const auto pixel = hudFrame.bits[(toolbar->y + y) * (hudFrame.width + hudFrame.pitch) + toolbar->x + x];
+                    check(pixel >= 10 && pixel < 246, "Toolbar button faces contain no unremapped white palette placeholders");
+                }
+            }
+        }
         for (const auto expected : { GameSpeed::FastForward, GameSpeed::ExtraFastForward, GameSpeed::Normal })
         {
             tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_speed"));
@@ -554,6 +693,7 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         {
             tap(engine, touch, WindowType::map, WidgetId(id));
             check(WindowManager::find(WindowType::map)->currentTab == expected, "Minimap selects the existing requested filter");
+            screenshot(user / ("mobile-minimap-filter-" + std::to_string(expected) + ".png"));
         }
         screenshot(user / "mobile-minimap.png");
         WindowManager::closeAllFloatingWindows();
@@ -684,6 +824,30 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         screenshot(user / "mobile-scenarios.png");
         tap(engine, touch, WindowType::scenarioSelect, WidgetId("close"));
         std::cerr << "CHECK Mobile scenario picker closed\n";
+        const auto inventionYear = getCurrentYear();
+        setCurrentYear(1800);
+        VehicleManager::determineAvailableVehicles(*CompanyManager::getPlayerCompany());
+        Windows::BuildVehicle::openByType(VehicleType::train);
+        ticks(engine);
+        for (const auto id : { WidgetId("tab_build_new_aircraft"), WidgetId("tab_build_new_ships") })
+        {
+            const auto* page = WindowManager::find(WindowType::buildVehicle);
+            const auto widget = std::find_if(page->widgets.begin(), page->widgets.end(), [&](const auto& w) { return w.id == id; });
+            check(widget != page->widgets.end() && widget->hidden, "Purchase hides aircraft and ship tabs before invention");
+        }
+        check(Config::get().mobileMenuOpacity == 100, "Default review purchase pages are fully opaque");
+        screenshot(user / "mobile-shop-before-invention.png");
+        Windows::VehicleList::open(CompanyManager::getControllingId(), VehicleType::train);
+        ticks(engine);
+        for (const auto id : { WidgetId("tab_aircraft"), WidgetId("tab_ships") })
+        {
+            const auto* page = WindowManager::find(WindowType::vehicleList);
+            const auto widget = std::find_if(page->widgets.begin(), page->widgets.end(), [&](const auto& w) { return w.id == id; });
+            check(widget != page->widgets.end() && widget->hidden, "Owned vehicles hide aircraft and ship tabs before invention");
+        }
+        screenshot(user / "mobile-owned-before-invention.png");
+        setCurrentYear(inventionYear);
+        VehicleManager::determineAvailableVehicles(*CompanyManager::getPlayerCompany());
         Windows::BuildVehicle::openByType(VehicleType::train);
         std::cerr << "CHECK Mobile vehicle shop opened\n";
         ticks(engine);
@@ -701,17 +865,29 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         std::cerr << "CHECK selected=" << build->rowHover << " first=" << build->rowInfo[0] << " offset=" << build->scrollAreas[0].contentOffsetY << "\n";
         check(build->rowHover == build->rowInfo[0], "Vehicle row selects its statistics");
         check(CompanyManager::getPlayerCompany()->cash.asInt64() == cash, "Selecting a vehicle never purchases it");
+        const auto selectedVehicle = build->rowHover;
         Windows::Options::open();
         ticks(engine);
+        check(!WindowManager::find(WindowType::buildVehicle), "Settings replaces the purchase page");
         tap(engine, touch, WindowType::options, WidgetId("tab_rendering"));
         appearance(engine, touch, 2, 5);
         tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        Windows::BuildVehicle::openByType(VehicleType::train);
+        ticks(engine);
+        WindowManager::find(WindowType::buildVehicle)->rowHover = selectedVehicle;
+        Gfx::invalidateScreen();
+        ticks(engine);
         screenshot(user / "mobile-shop-light-opaque.png");
         Windows::Options::open();
         ticks(engine);
         tap(engine, touch, WindowType::options, WidgetId("tab_rendering"));
-        appearance(engine, touch, 1, 4);
+        appearance(engine, touch, 1, 5);
         tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        Windows::BuildVehicle::openByType(VehicleType::train);
+        ticks(engine);
+        WindowManager::find(WindowType::buildVehicle)->rowHover = selectedVehicle;
+        Gfx::invalidateScreen();
+        ticks(engine);
         screenshot(user / "mobile-shop.png");
         check(SDL_SetWindowSize(window, 768, 1024), "Rotate Mobile shop to portrait");
         ticks(engine, 4);
@@ -725,6 +901,8 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
         ticks(engine);
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Dedicated Buy purchases the selected vehicle");
+        check(!WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::vehicle), "Purchase navigates to full vehicle details without overlapping the shop");
+        screenshot(user / "mobile-purchased-vehicle-details.png");
         WindowManager::closeAllFloatingWindows();
         Windows::VehicleList::open(CompanyManager::getControllingId(), VehicleType::train);
         ticks(engine);
@@ -736,6 +914,16 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         check(WindowManager::find(WindowType::vehicleList)->currentTab == 1, "Vehicles icon reopens the last transport tab directly");
         tap(engine, touch, WindowType::vehicleList, WidgetId("purchase"));
         check(WindowManager::find(WindowType::buildVehicle) != nullptr, "Mobile owned-vehicle Purchase action opens shop");
+        check(!WindowManager::find(WindowType::vehicleList), "Purchase replaces the owned-vehicle list");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+        check(!WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::construction), "Rail construction replaces the shop");
+        check(!WindowManager::find(WindowType::dropdown) && (Windows::Construction::getConstructionState().trackType & 0x80) == 0, "Rail button defaults directly to railway without a popup");
+        tap(engine, touch, WindowType::construction, WidgetId("tab_construction"));
+        check(WindowManager::find(WindowType::dropdown) != nullptr, "Construction track icon offers alternative track types");
+        queueTap(touch, row(0));
+        ticks(engine);
+        tap(engine, touch, WindowType::topToolbar, WidgetId("build_vehicles_menu"));
+        check(!WindowManager::find(WindowType::construction) && WindowManager::find(WindowType::buildVehicle), "Shop replaces construction and cancels its tool");
         tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_cancel"));
         check(WindowManager::find(WindowType::buildVehicle) == nullptr, "Large Cancel closes the current panel");
         WindowManager::closeAllFloatingWindows();

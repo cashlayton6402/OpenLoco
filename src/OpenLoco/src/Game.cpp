@@ -220,7 +220,7 @@ namespace OpenLoco::Game
         Ui::WindowManager::close(Ui::WindowType::objectSelection);
         Ui::WindowManager::close(Ui::WindowType::saveGamePrompt);
 
-        SceneManager::removeSceneFlags(SceneManager::Flags::editor);
+        // Editor flags remain valid until the deferred scene transition unwinds.
         Audio::stopAll();
 
         if (Input::hasFlag(Input::Flags::rightMousePressed))

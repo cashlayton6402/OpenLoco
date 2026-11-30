@@ -447,6 +447,21 @@ namespace OpenLoco::Ui::Windows::VehicleList
     // 0x004C19DC
     Window* open(CompanyId companyId, VehicleType type)
     {
+        if (Ui::isMobileUi() && enumValue(type) >= 4)
+        {
+            const auto available = CompanyManager::get(companyId)->availableVehicles;
+            if ((available & (1 << enumValue(type))) == 0)
+            {
+                for (int candidate = 0; candidate < 4; ++candidate)
+                {
+                    if (available & (1 << candidate))
+                    {
+                        type = static_cast<VehicleType>(candidate);
+                        break;
+                    }
+                }
+            }
+        }
         Window* self = WindowManager::bringToFront(WindowType::vehicleList, enumValue(companyId));
         if (self != nullptr)
         {

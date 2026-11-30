@@ -9,6 +9,7 @@
 #include "Ui/Window.h"
 #include "Ui/WindowManager.h"
 #include "World/Station.h"
+#include <cmath>
 
 #include <algorithm>
 #include <cassert>
@@ -79,6 +80,7 @@ namespace OpenLoco::Ui::ViewportManager
         vp->width = size.width;
         vp->height = size.height;
 
+        vp->smoothScale = 1.0f;
         vp->viewWidth = zoom.applyTo(size.width);
         vp->viewHeight = zoom.applyTo(size.height);
         vp->zoom = zoom;
@@ -214,10 +216,10 @@ namespace OpenLoco::Ui::ViewportManager
                 int16_t bottom = intersection.bottom - viewport->viewY;
 
                 // apply zoom
-                left = viewport->zoom.applyInversedTo(left);
-                right = viewport->zoom.applyInversedTo(right);
-                top = viewport->zoom.applyInversedTo(top);
-                bottom = viewport->zoom.applyInversedTo(bottom);
+                left = static_cast<int16_t>(std::floor(left / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
+                right = static_cast<int16_t>(std::ceil(right / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
+                top = static_cast<int16_t>(std::floor(top / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
+                bottom = static_cast<int16_t>(std::ceil(bottom / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
 
                 // offset calculated area by viewport offset
                 left += viewport->x + window->x;
@@ -264,10 +266,10 @@ namespace OpenLoco::Ui::ViewportManager
                 int16_t bottom = intersection.bottom - viewport->viewY;
 
                 // apply zoom
-                left = viewport->zoom.applyInversedTo(left);
-                right = viewport->zoom.applyInversedTo(right);
-                top = viewport->zoom.applyInversedTo(top);
-                bottom = viewport->zoom.applyInversedTo(bottom);
+                left = static_cast<int16_t>(std::floor(left / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
+                right = static_cast<int16_t>(std::ceil(right / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
+                top = static_cast<int16_t>(std::floor(top / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
+                bottom = static_cast<int16_t>(std::ceil(bottom / (viewport->zoom.applyTo(1) * viewport->smoothScale)));
 
                 // offset calculated area by viewport offset
                 left += viewport->x + window->x;

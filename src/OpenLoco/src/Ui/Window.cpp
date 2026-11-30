@@ -20,6 +20,7 @@
 #include <OpenLoco/Engine/Ui/Rect.hpp>
 #include <cassert>
 #include <cinttypes>
+#include <cmath>
 
 using namespace OpenLoco;
 
@@ -200,7 +201,7 @@ namespace OpenLoco::Ui
             return;
         }
 
-        if (vp->hasFlags(ViewportFlags::seeThroughTracks | ViewportFlags::seeThroughScenery | ViewportFlags::seeThroughRoads | ViewportFlags::seeThroughBuildings | ViewportFlags::seeThroughTrees | ViewportFlags::seeThroughBridges) || w->hasFlags(WindowFlags::viewportNoShiftPixels))
+        if (vp->hasFlags(ViewportFlags::seeThroughTracks | ViewportFlags::seeThroughScenery | ViewportFlags::seeThroughRoads | ViewportFlags::seeThroughBuildings | ViewportFlags::seeThroughTrees | ViewportFlags::seeThroughBridges) || w->hasFlags(WindowFlags::viewportNoShiftPixels) || vp->smoothScale != 1.0f)
         {
             auto rect = Ui::Rect(w->x + vp->x, w->y + vp->y, vp->width, vp->height);
             Gfx::render(rect);
@@ -623,12 +624,50 @@ namespace OpenLoco::Ui
         }
     }
 
+    void Window::viewportZoomContinuous(float ratio, const Point& anchor)
+    {
+        auto* vp = viewports[0];
+        if (!vp || !std::isfinite(ratio) || ratio <= 0)
+        {
+            return;
+        }
+        const auto mapAnchor = vp->windowToViewport(anchor - position());
+        const float total = std::clamp(vp->zoom.applyTo(1) * vp->smoothScale / ratio, 1.0f, static_cast<float>(1 << ZoomLevel::max));
+        int level = 0;
+        while (level < ZoomLevel::max && (1 << level) < total)
+        {
+            ++level;
+        }
+        vp->zoom = ZoomLevel{ static_cast<int8_t>(level) };
+        vp->smoothScale = total / (1 << level);
+        vp->viewWidth = static_cast<int32_t>(vp->width * total);
+        vp->viewHeight = static_cast<int32_t>(vp->height * total);
+        auto& config = viewportConfigurations[0];
+        config.savedViewX = mapAnchor.x - static_cast<int32_t>((anchor.x - x - vp->x) * total);
+        config.savedViewY = mapAnchor.y - static_cast<int32_t>((anchor.y - y - vp->y) * total);
+        vp->viewX = config.savedViewX;
+        vp->viewY = config.savedViewY;
+        flags &= ~WindowFlags::scrollingToLocation;
+        invalidate();
+    }
+
     void Window::viewportZoomSet(ZoomLevel zoomLevel, bool toCursor)
     {
         Viewport* v = this->viewports[0];
         ViewportConfig* vc = &this->viewportConfigurations[0];
 
         const auto newZoomLevel = ZoomLevel{ std::clamp<int8_t>(static_cast<int8_t>(zoomLevel), ZoomLevel::min, ZoomLevel::max) };
+        if (v->smoothScale != 1.0f)
+        {
+            const int centreX = vc->savedViewX + v->viewWidth / 2;
+            const int centreY = vc->savedViewY + v->viewHeight / 2;
+            v->smoothScale = 1.0f;
+            v->viewWidth = v->zoom.applyTo(v->width);
+            v->viewHeight = v->zoom.applyTo(v->height);
+            vc->savedViewX = centreX - v->viewWidth / 2;
+            vc->savedViewY = centreY - v->viewHeight / 2;
+            invalidate();
+        }
         if (v->zoom == newZoomLevel)
         {
             return;

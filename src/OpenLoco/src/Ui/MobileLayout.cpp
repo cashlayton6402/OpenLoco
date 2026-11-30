@@ -446,16 +446,16 @@ namespace OpenLoco::Ui::MobileLayout
             }
             else if (w.currentTab == 2)
             {
-                place(w, WidgetId("signal"), 76, bottom - 128, 270, 56);
-                place(w, WidgetId("signal_dropdown"), 348, bottom - 128, 52, 56);
+                place(w, WidgetId("signal"), 76, w.height - 354, 270, 56);
+                place(w, WidgetId("signal_dropdown"), 348, w.height - 354, 52, 56);
                 place(w, WidgetId("both_directions"), w.width - 236, w.height - 64, 60, 60);
                 place(w, WidgetId("single_direction"), w.width - 364, w.height - 64, 60, 60);
                 extra(w, WidgetId("mobile_signal_reverse"), w.width - 300, w.height - 64, 60, 60);
-                place(w, WidgetId("auto_mode"), 76, bottom - 64, 244, 40);
-                place(w, WidgetId("step_label"), 76, bottom - 20, 170, 40);
-                place(w, WidgetId("step_value"), 250, bottom - 20, 70, 40);
-                place(w, WidgetId("step_decrease"), 324, bottom - 20, 48, 40);
-                place(w, WidgetId("step_increase"), 376, bottom - 20, 48, 40);
+                place(w, WidgetId("auto_mode"), 76, w.height - 286, 244, 40);
+                place(w, WidgetId("step_label"), 76, w.height - 226, 170, 40);
+                place(w, WidgetId("step_value"), 250, w.height - 226, 70, 40);
+                place(w, WidgetId("step_decrease"), 324, w.height - 226, 48, 40);
+                place(w, WidgetId("step_increase"), 376, w.height - 226, 48, 40);
             }
             else
             {
@@ -546,9 +546,16 @@ namespace OpenLoco::Ui::MobileLayout
         {
             const char* tabs[] = { "tab_trains", "tab_buses", "tab_trucks", "tab_trams", "tab_aircraft", "tab_ships" };
             constexpr int order[] = { 2, 1, 0, 3, 4, 5 };
+            int row = 0;
             for (int i = 0; i < 6; ++i)
             {
-                place(w, WidgetId(tabs[order[i]]), 0, 28 + i * 60, 60, 56);
+                const auto index = find(w, WidgetId(tabs[order[i]]));
+                if (order[i] >= 4 && w.isDisabled(index))
+                {
+                    w.widgets[index].hidden = true;
+                    continue;
+                }
+                place(w, WidgetId(tabs[order[i]]), 0, 28 + row++ * 60, 60, 56);
             }
             place(w, WidgetId("purchase"), left + 72, w.height - 64, 60, 56);
             w.rowHeight = 64;
@@ -557,6 +564,19 @@ namespace OpenLoco::Ui::MobileLayout
 
     bool mouseUp(Window& w, [[maybe_unused]] WidgetIndex_t unusedIndex, WidgetId id)
     {
+        if (w.type == WindowType::construction && id == WidgetId("tab_construction") && w.currentTab == 0)
+        {
+            const auto tracks = companyGetAvailableRailTracks(CompanyManager::getControllingId());
+            const auto index = find(w, id);
+            const auto& widget = w.widgets[index];
+            Dropdown::show(w.x + widget.right + 4, w.y + widget.top, 220, 44, Colour::grey, tracks.size(), 44, 1 << 7);
+            for (size_t i = 0; i < tracks.size(); ++i)
+            {
+                const auto type = tracks[i];
+                Dropdown::add(i, (type & 0x80) != 0 ? ObjectManager::get<RoadObject>(type & 0x7F)->name : ObjectManager::get<TrackObject>(type)->name);
+            }
+            return true;
+        }
         if (w.type == WindowType::construction && w.currentTab == 0)
         {
             for (size_t i = 0; i < std::size(bridgeIds); ++i)
@@ -658,6 +678,15 @@ namespace OpenLoco::Ui::MobileLayout
 
     bool dropdown(Window& w, WidgetId id, int16_t item)
     {
+        if (w.type == WindowType::construction && id == WidgetId("tab_construction"))
+        {
+            const auto tracks = companyGetAvailableRailTracks(CompanyManager::getControllingId());
+            if (item >= 0 && static_cast<size_t>(item) < tracks.size())
+            {
+                Windows::Construction::openWithFlags(tracks[item]);
+            }
+            return true;
+        }
         if (w.type != WindowType::company || (id != WidgetId("mobile_company_primary") && id != WidgetId("mobile_company_secondary")))
         {
             return false;
@@ -714,7 +743,7 @@ namespace OpenLoco::Ui::MobileLayout
             const auto station = find(w, WidgetId("station"));
             if (station != kWidgetIndexNull)
             {
-                panel(ctx, 4, w.height - 154, 452, 58, w.widgets[station].text);
+                panel(ctx, 4, w.height - 170, 452, 58, w.widgets[station].text);
             }
             return true;
         }
@@ -748,7 +777,7 @@ namespace OpenLoco::Ui::MobileLayout
             w.draw(ctx);
             const bool road = (state.trackType & 0x80) != 0;
             const uint32_t typeImage = road ? ObjectManager::get<RoadObject>(state.trackType & 0x7F)->image : ObjectManager::get<TrackObject>(state.trackType)->image + TrackObj::ImageIds::kUiPreviewImage0;
-            const uint32_t tabImages[] = { typeImage, skin->img + InterfaceSkin::ImageIds::toolbar_stations, w.currentTab == 2 ? ObjectManager::get<TrainSignalObject>(state.lastSelectedSignal)->image : typeImage, ImageIds::construction_straight };
+            const uint32_t tabImages[] = { typeImage, skin->img + InterfaceSkin::ImageIds::toolbar_stations, ImageIds::tab_object_signals, ImageIds::construction_straight };
             for (int i = 4; i < static_cast<int>(w.widgets.size()); ++i)
             {
                 const auto& widget = w.widgets[i];
@@ -759,7 +788,7 @@ namespace OpenLoco::Ui::MobileLayout
                 if (i >= 4 && i <= 7)
                 {
                     button(ctx, widget, w.currentTab == i - 4);
-                    sprite(ctx, { widget.midX(), widget.midY() }, tabImages[i - 4]);
+                    sprite(ctx, { widget.midX(), widget.midY() }, tabImages[i - 4], 54, 54, i == 5);
                 }
                 else if (widget.id == WidgetId("mobile_bridge"))
                 {
@@ -803,7 +832,7 @@ namespace OpenLoco::Ui::MobileLayout
                 }
             }
             const StringId type = road ? ObjectManager::get<RoadObject>(state.trackType & 0x7F)->name : ObjectManager::get<TrackObject>(state.trackType)->name;
-            panel(ctx, 4, w.height - 154, 452, 58, type);
+            panel(ctx, 4, w.height - 170, 452, 58, type);
             const auto cost = w.currentTab == 0 ? state.trackCost : w.currentTab == 1 ? state.stationCost
                 : w.currentTab == 2                                                   ? state.signalCost
                                                                                       : state.modCost;
@@ -811,7 +840,7 @@ namespace OpenLoco::Ui::MobileLayout
             {
                 FormatArguments args{};
                 args.push<uint32_t>(cost);
-                text(ctx, { 12, w.height - 124 }, 436, StringIds::company_current_loan_value, args, Colour::yellow);
+                text(ctx, { 12, w.height - 140 }, 436, StringIds::company_current_loan_value, args, Colour::yellow);
             }
             return true;
         }
@@ -840,6 +869,10 @@ namespace OpenLoco::Ui::MobileLayout
             for (int i = 0; i < 6; ++i)
             {
                 const auto& widget = w.widgets[find(w, WidgetId(tabs[i]))];
+                if (widget.hidden)
+                {
+                    continue;
+                }
                 button(ctx, widget, w.currentTab == i);
                 sprite(ctx, { widget.midX(), widget.midY() }, Gfx::recolour(skin->img + icons[i], CompanyManager::getPlayerCompanyColour()));
             }

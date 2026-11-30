@@ -1568,7 +1568,20 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                         }
                         else
                         {
-                            railroadMenuMouseDown(*toolbar, widgetIndex);
+                            const auto tracks = companyGetAvailableRailTracks(CompanyManager::getControllingId());
+                            auto choice = std::find_if(tracks.begin(), tracks.end(), [](auto id) { return (id & 0x80) == 0; });
+                            for (auto it = tracks.begin(); it != tracks.end(); ++it)
+                            {
+                                if ((*it & 0x80) == 0 && ObjectManager::getHeader({ ObjectType::track, *it }).getName() == "TRACKST ")
+                                {
+                                    choice = it;
+                                    break;
+                                }
+                            }
+                            if (choice != tracks.end())
+                            {
+                                Construction::openWithFlags(*choice);
+                            }
                         }
                     }
                     return;
@@ -1900,7 +1913,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
             {
                 return;
             }
-            MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, image, widget.width() - 6, widget.height() - 6);
+            MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, image, widget.width() - 6, widget.height() - 6, index == widx::stations_menu || index == widx::port_menu || index == widx::terraform_menu);
         };
         for (size_t i = 0; i < self.widgets.size(); ++i)
         {
@@ -1950,7 +1963,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         const int performanceWidth = status.width() * 22 / 100;
         FormatArguments name{};
         name.push(company->name);
-        MobileTheme::text(ctx, { status.left + 5, 12 }, nameWidth - 8, company->name);
+        MobileTheme::hudText(ctx, { status.left + 5, 12 }, nameWidth - 8, company->name);
         auto performanceString = StringIds::player_info_performance;
         if ((company->challengeFlags & CompanyFlags::increasedPerformance) != CompanyFlags::none)
         {
@@ -1962,22 +1975,22 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         }
         FormatArguments performance{};
         performance.push(company->performanceIndex);
-        MobileTheme::text(ctx, { status.left + nameWidth, 12 }, performanceWidth, performanceString, performance, Colour::yellow);
+        MobileTheme::hudText(ctx, { status.left + nameWidth, 12 }, performanceWidth, performanceString, performance, Colour::yellow);
         const auto rating = getCorporateRatingAsStringId(static_cast<CorporateRating>(std::clamp<int>(company->performanceIndex / 100, 0, 9)));
-        MobileTheme::text(ctx, { status.left + nameWidth + performanceWidth, 12 }, status.width() - nameWidth - performanceWidth - 5, rating);
+        MobileTheme::hudText(ctx, { status.left + nameWidth + performanceWidth, 12 }, status.width() - nameWidth - performanceWidth - 5, rating);
 
         const auto& balance = self.widgets[widx::mobile_balance];
         FormatArguments cash{};
         cash.push(company->cash.var_00);
         cash.push(company->cash.var_04);
-        MobileTheme::text(ctx, { balance.left + 6, 12 }, balance.width() - 12, StringIds::player_info_company_value, cash, Colour::yellow);
+        MobileTheme::hudText(ctx, { balance.left + 6, 12 }, balance.width() - 12, StringIds::player_info_company_value, cash, Colour::yellow);
         const auto& dateWidget = self.widgets[widx::mobile_date];
         FormatArguments date{};
         const auto today = getCurrentDate();
         date.push<uint16_t>(today.day);
         date.push<StringId>(StringIds::month_short_january + enumValue(today.month));
         date.push<uint16_t>(today.year);
-        MobileTheme::text(ctx, { dateWidget.left + 6, 12 }, dateWidget.width() - 12, StringIds::mobile_short_date, date);
+        MobileTheme::hudText(ctx, { dateWidget.left + 6, 12 }, dateWidget.width() - 12, StringIds::mobile_short_date, date);
         icon(widx::mobile_pause, SceneManager::isPaused() ? ImageIds::speed_normal : ImageIds::speed_pause);
         const char* speeds[] = { "1x", "2x", "3x" };
         auto* speedText = StringManager::getBufferString(StringIds::buffer_2039);
@@ -2081,7 +2094,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         {
             FormatArguments size{};
             size.push<uint16_t>(Terraform::mobileAreaSize());
-            MobileTheme::text(ctx, { self.width - 142, self.height - (terrain->currentTab == 1 ? 236 : 172) }, 60, StringIds::uint16_raw, size, Colour::yellow);
+            MobileTheme::hudText(ctx, { self.width - 142, self.height - (terrain->currentTab == 1 ? 236 : 172) }, 60, StringIds::uint16_raw, size, Colour::yellow);
         }
         if (const auto* construction = WindowManager::find(WindowType::construction))
         {
@@ -2096,7 +2109,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                 args.push(cost);
                 if (construction->currentTab == 0)
                 {
-                    MobileTheme::text(ctx, { self.width - 180, self.height - 172 }, 84, StringIds::company_current_loan_value, args, Colour::yellow);
+                    MobileTheme::hudText(ctx, { self.width - 180, self.height - 172 }, 84, StringIds::company_current_loan_value, args, Colour::yellow);
                 }
             }
         }

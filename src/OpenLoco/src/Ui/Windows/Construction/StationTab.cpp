@@ -21,6 +21,7 @@
 #include "Map/SurfaceElement.h"
 #include "Map/TileElementEntry.h"
 #include "Map/TileManager.h"
+#include "Map/Track/TrackIteration.h"
 #include "Map/TrackElement.h"
 #include "Objects/AirportObject.h"
 #include "Objects/CargoObject.h"
@@ -920,6 +921,23 @@ namespace OpenLoco::Ui::Windows::Construction::Station
 
     static std::optional<GameCommands::TrainStationPlacementArgs> getTrainStationPlacementArgsFromCursor(const int16_t x, const int16_t y)
     {
+        if (Ui::isMobileUi())
+        {
+            if (const auto target = Ui::getTouchStationTarget())
+            {
+                const auto pos = World::toWorldSpace(World::toTileSpace(Pos2{ target->x, target->y }));
+                for (auto& element : TileManager::get(pos))
+                {
+                    const auto* track = element.as<TrackElement>();
+                    if (track && !track->isGhost() && track->baseHeight() == target->z && track->trackObjectId() == getConstructionState().trackType)
+                    {
+                        return getTrainStationPlacementArgs(pos, track);
+                    }
+                }
+                return std::nullopt;
+            }
+        }
+
         const auto res = ViewportInteraction::getMapCoordinatesFromPos(x, y, ~(ViewportInteraction::InteractionItemFlags::track | ViewportInteraction::InteractionItemFlags::station));
         const auto& interaction = res.first;
         if (interaction.type != ViewportInteraction::InteractionItem::track && interaction.type != ViewportInteraction::InteractionItem::trainStation)
@@ -971,6 +989,77 @@ namespace OpenLoco::Ui::Windows::Construction::Station
         return { placementArgs };
     }
 
+    static void advanceMobileStation(const GameCommands::TrainStationPlacementArgs& placed)
+    {
+        if (!Ui::isMobileUi() || !Ui::isTouchInputEnabled())
+        {
+            return;
+        }
+        const auto* stationElement = getStationElement(placed.pos);
+        if (!stationElement)
+        {
+            return;
+        }
+        const auto stationId = stationElement->stationId();
+        const auto& piece = TrackData::getTrackPiece(placed.trackId)[placed.index];
+        const auto offset = Math::Vector::rotate(Pos2{ piece.x, piece.y }, placed.rotation);
+        const auto origin = placed.pos - Pos3{ offset.x, offset.y, piece.z };
+        const uint16_t forward = (placed.trackId << 3) | placed.rotation;
+        std::optional<Pos3> next;
+        for (const uint16_t direction : { forward, static_cast<uint16_t>(forward ^ 4) })
+        {
+            auto start = origin;
+            if (direction & 4)
+            {
+                const auto& size = TrackData::getUnkTrack(direction);
+                start -= size.pos;
+                if (size.rotationEnd < 12)
+                {
+                    start += Pos3{ World::kRotationOffset[size.rotationEnd], 0 };
+                }
+            }
+            int visited = 0;
+            Track::iterateTrackToJunction(start, direction, placed.trackObjectId, CompanyManager::getControllingId(), [&](const Pos3& pos, uint16_t tad) {
+                if (++visited > 1024)
+                {
+                    return false;
+                }
+                for (auto& element : TileManager::get(Pos2{ pos.x, pos.y }))
+                {
+                    const auto* track = element.as<TrackElement>();
+                    if (!track || track->isGhost() || track->sequenceIndex() != 0 || track->baseHeight() != pos.z
+                        || track->trackObjectId() != placed.trackObjectId || track->trackId() != (tad >> 3) || track->rotation() != (tad & 3))
+                    {
+                        continue;
+                    }
+                    if (track->hasStationElement())
+                    {
+                        const auto* station = getStationElement(pos);
+                        return station && station->stationId() == stationId;
+                    }
+                    auto candidate = placed;
+                    candidate.pos = pos;
+                    candidate.rotation = track->rotation();
+                    candidate.trackId = track->trackId();
+                    candidate.index = 0;
+                    // Query through the game command: ownership, slope, station
+                    // spread, object compatibility and funds retain their native rules.
+                    if (GameCommands::doCommand(candidate, GameCommands::Flags::none) != GameCommands::kFailure)
+                    {
+                        next = pos + Pos3{ 16, 16, 0 };
+                    }
+                    return false;
+                }
+                return false;
+            });
+            if (next)
+            {
+                Ui::queueTouchToolTarget(*next);
+                return;
+            }
+        }
+    }
+
     // 0x004A5390
     static void onToolUpTrainStation(const int16_t x, const int16_t y)
     {
@@ -998,6 +1087,8 @@ namespace OpenLoco::Ui::Windows::Construction::Station
         if (GameCommands::doCommand(*args, GameCommands::Flags::apply) != GameCommands::kFailure)
         {
             Audio::playSound(Audio::SoundId::construct, Audio::ChannelId::effects, GameCommands::getPosition());
+            Ui::followTouchConstruction(args->pos);
+            advanceMobileStation(*args);
         }
     }
 

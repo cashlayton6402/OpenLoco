@@ -1,6 +1,7 @@
 #pragma once
 
 #include <OpenLoco/Engine/Ui/Point.hpp>
+#include <OpenLoco/Engine/World.hpp>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,6 +27,11 @@ namespace OpenLoco::Ui
     bool takeTouchBuildRequest();
     void setTouchCursor(std::optional<Point> point);
     void setTouchToolPosition(std::optional<Point> point);
+    void followTouchConstruction(const World::Pos3& pos);
+    void queueTouchToolTarget(const World::Pos3& pos);
+    void setTouchStationTarget(std::optional<World::Pos3> pos);
+    std::optional<World::Pos3> getTouchStationTarget();
+    std::optional<World::Pos3> takeTouchToolTarget();
     void focusTouchKeyboard(WindowType type, uint16_t number, int16_t widgetIndex);
     void hideTouchKeyboard();
     struct Viewport;

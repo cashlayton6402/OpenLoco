@@ -2,6 +2,7 @@
 #include "Graphics/Colour.h"
 #include "Graphics/ImageIds.h"
 #include "Graphics/TextRenderer.h"
+#include "Ui.h"
 #include "Ui/Window.h"
 
 namespace OpenLoco::Ui::Widgets
@@ -34,6 +35,11 @@ namespace OpenLoco::Ui::Widgets
             imageId = imageId.withPrimary(widgetState.colour.c());
         }
 
+        if (Ui::isTouchInputEnabled() && widget.width() > 20 && widget.height() > 20 && imageId.hasPrimary())
+        {
+            drawingCtx.drawRectInset(0, 0, widget.width(), widget.height(), imageId.getPrimary(), Gfx::RectInsetFlags::none);
+            return;
+        }
         drawingCtx.drawImage(ZoomLevel::full, Ui::Point{}, imageId);
     }
 }

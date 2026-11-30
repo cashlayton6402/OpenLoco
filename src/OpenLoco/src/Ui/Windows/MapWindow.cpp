@@ -28,6 +28,7 @@
 #include "SceneManager.h"
 #include "Types.hpp"
 #include "Ui/LastMapWindowAttributes.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/ScrollView.h"
 #include "Ui/Widget.h"
 #include "Ui/Widgets/ButtonWidget.h"
@@ -89,7 +90,8 @@ namespace OpenLoco::Ui::Windows::MapWindow
 
     static std::array<uint16_t, 6> _vehicleTypeCounts = {};
 
-    static uint32_t _flashingItems;              // 0x00F253A4
+    static uint32_t _flashingItems; // 0x00F253A4
+    static bool _refreshWholeMap = true;
     static uint32_t _drawMapRowIndex;            // 0x00F253AC
     static uint8_t _assignedIndustryColours[16]; // 0x00F253CE
     static uint8_t _routeToObjectIdMap[19];      // 0x00F253DF
@@ -229,6 +231,7 @@ namespace OpenLoco::Ui::Windows::MapWindow
                 }
 
                 self.currentTab = tabIndex;
+                _refreshWholeMap = true;
                 self.frameNo = 0;
                 self.var_854 = 0;
                 break;
@@ -1110,6 +1113,8 @@ namespace OpenLoco::Ui::Windows::MapWindow
     static void clearMap()
     {
         std::fill(_mapPixels, _mapPixels + kRenderedMapSize * 2, PaletteIndex::black0);
+        _drawMapRowIndex = 0;
+        _refreshWholeMap = true;
     }
 
     // 0x00F2541D
@@ -1131,7 +1136,13 @@ namespace OpenLoco::Ui::Windows::MapWindow
             clearMap();
         }
 
-        auto i = 80;
+        const bool refresh = Ui::isMobileUi() && _refreshWholeMap;
+        if (refresh)
+        {
+            _drawMapRowIndex = 0;
+        }
+        auto i = refresh ? kMapColumns + 1 : 80;
+        _refreshWholeMap = false;
 
         while (i > 0)
         {
@@ -1142,7 +1153,7 @@ namespace OpenLoco::Ui::Windows::MapWindow
         self.invalidate();
 
         auto x = self.x + self.width - 104;
-        auto y = self.y + 44;
+        auto y = self.y + (Ui::isMobileUi() ? 74 : 44);
 
         setHoverItemTab(self, x, y);
     }
@@ -1246,7 +1257,8 @@ namespace OpenLoco::Ui::Windows::MapWindow
                 widget.text = StringIds::empty;
                 x += 54;
             }
-            self.widgets[widx::panel].top = 66;
+            // Paint the entire legend area on each tab, including the former tab row.
+            self.widgets[widx::panel].top = 16;
             self.widgets[widx::scrollview].top = 70;
         }
     }
@@ -1256,6 +1268,23 @@ namespace OpenLoco::Ui::Windows::MapWindow
     {
         auto skin = ObjectManager::get<InterfaceSkinObject>();
 
+        if (Ui::isMobileUi())
+        {
+            const uint32_t compass[] = { InterfaceSkin::ImageIds::toolbar_menu_map_north, InterfaceSkin::ImageIds::toolbar_menu_map_west, InterfaceSkin::ImageIds::toolbar_menu_map_south, InterfaceSkin::ImageIds::toolbar_menu_map_east };
+            const std::pair<int, uint32_t> tabs[] = {
+                { widx::tabOverall, skin->img + compass[WindowManager::getCurrentRotation()] },
+                { widx::tabRoutes, skin->img + InterfaceSkin::ImageIds::tab_routes_frame_0 },
+                { widx::tabIndustries, skin->img + InterfaceSkin::ImageIds::toolbar_menu_industries },
+                { widx::tabOwnership, skin->img + InterfaceSkin::ImageIds::tab_companies },
+            };
+            for (const auto& [index, image] : tabs)
+            {
+                const auto& widget = self.widgets[index];
+                MobileTheme::button(drawingCtx, widget, self.currentTab == index - widx::tabOverall, self.isDisabled(index));
+                MobileTheme::sprite(drawingCtx, { widget.midX(), widget.midY() }, image, widget.width() - 8, widget.height() - 8);
+            }
+            return;
+        }
         // tabOverall
         {
             // TODO: use same list as top toolbar and time panel
@@ -1715,7 +1744,7 @@ namespace OpenLoco::Ui::Windows::MapWindow
 
         {
             auto x = self.width - 104;
-            uint16_t y = 44;
+            uint16_t y = Ui::isMobileUi() ? 74 : 44;
 
             switch (self.currentTab + widx::tabOverall)
             {

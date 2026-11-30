@@ -1,12 +1,16 @@
 #include "EngineSession.h"
 #include "IosEventBridge.h"
 #include <OpenLoco/Config.h>
+#include <OpenLoco/EditorController.h>
 #include <OpenLoco/Entities/EntityManager.h>
+#include <OpenLoco/Game.h>
+#include <OpenLoco/GameCommands/General/LoadSaveQuit.h>
 #include <OpenLoco/GameCommands/Vehicles/CreateVehicle.h>
 #include <OpenLoco/Graphics/Gfx.h>
 #include <OpenLoco/Graphics/RenderTarget.h>
 #include <OpenLoco/Graphics/SoftwareDrawingEngine.h>
 #include <OpenLoco/Input.h>
+#include <OpenLoco/Objects/ObjectIndex.h>
 #include <OpenLoco/Objects/ObjectManager.h>
 #include <OpenLoco/Objects/VehicleObject.h>
 #include <OpenLoco/Platform/Platform.h>
@@ -20,6 +24,7 @@
 #include <OpenLoco/World/CompanyManager.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <set>
@@ -183,6 +188,35 @@ int main(int argc, char** argv)
         frames(engine, 4);
         require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Restart engine after shutdown");
         std::cout << "PASS callback session restart\n";
+        OpenLoco::Config::get().uiProfile = OpenLoco::Config::UiProfile::mobile;
+        OpenLoco::EditorController::init();
+        frames(engine, 4);
+        require(OpenLoco::SceneManager::isEditorMode(), "Enter actual scenario editor");
+        const auto regions = OpenLoco::ObjectManager::getAvailableObjects(OpenLoco::ObjectType::region);
+        const auto region = std::find_if(regions.begin(), regions.end(), [](const auto& entry) { return entry.object._header.getName().starts_with("REGUS"); });
+        require(region != regions.end(), "North American region fixture exists");
+        auto& selection = OpenLoco::ObjectManager::getCurrentSelectionList();
+        const auto activeRegion = OpenLoco::ObjectManager::getActiveObject(OpenLoco::ObjectType::region, selection.objectFlags);
+        if (activeRegion.index != region->index)
+        {
+            if (activeRegion.index != OpenLoco::ObjectManager::kNullObjectIndex)
+            {
+                selection.selectObject(OpenLoco::ObjectManager::SelectObjectModes::defaultDeselect, activeRegion.object._header);
+            }
+            require(selection.selectObject(OpenLoco::ObjectManager::SelectObjectModes::defaultSelect, region->object._header), "Select North American editor objects and dependents");
+        }
+        std::cout << "CHECK editor region=" << region->object._name << '\n';
+        OpenLoco::EditorController::goToNextStep();
+        frames(engine, 4);
+        require(OpenLoco::EditorController::getCurrentStep() == OpenLoco::EditorController::Step::landscapeEditor, "Reach terrain-generation editor step");
+        OpenLoco::GameCommands::LoadSaveQuitGameArgs quitArgs{};
+        quitArgs.loadQuitMode = OpenLoco::LoadOrQuitMode::returnToTitlePrompt;
+        quitArgs.saveMode = OpenLoco::GameCommands::LoadSaveQuitGameArgs::SaveMode::promptSave;
+        OpenLoco::GameCommands::doCommand(quitArgs, OpenLoco::GameCommands::Flags::apply);
+        require(OpenLoco::SceneManager::isEditorMode(), "Editor flags remain valid while scene transition is deferred");
+        frames(engine, 4);
+        require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Return safely from terrain editor to title");
+        std::cout << "PASS terrain-editor return-to-title regression\n";
         std::cout << "PASS COMPLETE engine integration probe\n";
     }
     catch (const std::exception& error)

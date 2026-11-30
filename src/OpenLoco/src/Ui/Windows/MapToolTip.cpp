@@ -38,6 +38,12 @@ namespace OpenLoco::Ui::Windows::MapToolTip
     // 0x004CEEA7
     void open()
     {
+        if (Ui::isTouchInputEnabled())
+        {
+            _mapTooltipTimeout = 0;
+            WindowManager::close(WindowType::mapTooltip);
+            return;
+        }
         _mapTooltipTimeout++;
         auto cursor = Input::getMouseLocation();
 

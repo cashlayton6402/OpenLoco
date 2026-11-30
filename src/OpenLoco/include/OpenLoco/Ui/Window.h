@@ -324,6 +324,7 @@ namespace OpenLoco::Ui
         void moveWindowToLocation(viewport_pos pos);
         void viewportCentreOnTile(const World::Pos3& loc);
         void viewportZoomSet(ZoomLevel zoomLevel, bool toCursor);
+        void viewportZoomContinuous(float ratio, const Point& anchor);
         void viewportZoomIn(bool toCursor);
         void viewportZoomOut(bool toCursor);
         void viewportRotateRight();

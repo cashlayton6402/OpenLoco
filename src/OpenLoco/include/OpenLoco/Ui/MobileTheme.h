@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace OpenLoco::Ui::MobileTheme
@@ -85,17 +86,16 @@ namespace OpenLoco::Ui::MobileTheme
         }
     }
 
-    inline bool darkInk(Gfx::DrawingContext& ctx, Point point)
+    inline bool darkInk([[maybe_unused]] Gfx::DrawingContext& ctx, [[maybe_unused]] Point point)
     {
-        const auto& rt = ctx.currentRenderTarget();
         const auto palette = Gfx::getRgbaPalette();
-        if (palette.size() < 256 || rt.width <= 0 || rt.height <= 0)
+        if (palette.size() < 256)
         {
             return false;
         }
-        point.x = std::clamp(point.x, rt.x, rt.x + rt.width - 1);
-        point.y = std::clamp(point.y, rt.y, rt.y + rt.height - 1);
-        const auto pixel = rt.bits[(point.y - rt.y) * (rt.width + rt.pitch) + point.x - rt.x];
+        // Use the selected surface colour, never a previously drawn glyph or map pixel.
+        // Dirty-region clipping must not change the colour of half a price label.
+        const auto pixel = Colours::getShade(static_cast<Colour>(std::min<int>(30, Config::get().mobileMenuColour)), 5);
         const auto rgb = palette[pixel];
         return 299 * rgb.r + 587 * rgb.g + 114 * rgb.b > 170000;
     }
@@ -134,11 +134,11 @@ namespace OpenLoco::Ui::MobileTheme
         }
     }
 
-    inline void text(Gfx::DrawingContext& ctx, Point point, int width, StringId id, FormatArgumentsView args = {}, Colour colour = Colour::white)
+    inline void text(Gfx::DrawingContext& ctx, Point point, int width, StringId id, FormatArgumentsView args = {}, Colour colour = Colour::white, std::optional<bool> darkOverride = std::nullopt)
     {
         char buffer[1024];
         StringManager::formatString(buffer, std::size(buffer), id, args);
-        const bool dark = darkInk(ctx, point);
+        const bool dark = darkOverride.value_or(darkInk(ctx, point));
         readableColours(buffer, dark);
         const int w = std::max(1, width / 2), h = 12;
         std::vector<uint8_t> pixels(static_cast<size_t>(w) * h, 0);
@@ -179,6 +179,11 @@ namespace OpenLoco::Ui::MobileTheme
         }
     }
 
+    inline void hudText(Gfx::DrawingContext& ctx, Point point, int width, StringId id, FormatArgumentsView args = {}, Colour colour = Colour::white)
+    {
+        text(ctx, point, width, id, args, colour, false);
+    }
+
     inline Point wrappedText(Gfx::DrawingContext& ctx, Point point, int width, int height, StringId id, FormatArgumentsView args = {})
     {
         char buffer[2048];
@@ -216,7 +221,7 @@ namespace OpenLoco::Ui::MobileTheme
         Gfx::TextRenderer tr(ctx);
         tr.setCurrentFont(Gfx::Font::medium_bold);
         const int textWidth = std::min(width - 16, static_cast<int>(tr.getStringWidth(buffer)) * 2);
-        text(ctx, { left + (width - textWidth) / 2, top + 3 }, textWidth + 1, title, args);
+        text(ctx, { left + (width - textWidth) / 2, top + 3 }, textWidth + 1, title, args, Colour::white, false);
     }
 
     inline void button(Gfx::DrawingContext& ctx, const Widget& widget, bool selected = false, bool disabled = false)
@@ -258,7 +263,7 @@ namespace OpenLoco::Ui::MobileTheme
 
     // Reuse loaded game artwork at touch-control size. Nothing is extracted
     // from the reference screenshots or written into the app's asset bundle.
-    inline void sprite(Gfx::DrawingContext& ctx, Point centre, uint32_t image, int maxWidth = 54, int maxHeight = 54)
+    inline void sprite(Gfx::DrawingContext& ctx, Point centre, uint32_t image, int maxWidth = 54, int maxHeight = 54, bool remapButtonFace = false)
     {
         const auto* element = Gfx::getG1Element(ImageId::fromUInt32(image).getIndex());
         if (!element || element->width <= 0 || element->height <= 0 || element->width > 512 || element->height > 512)
@@ -266,32 +271,57 @@ namespace OpenLoco::Ui::MobileTheme
             return;
         }
         const int w = element->width, h = element->height;
-        const int scale = std::max(1, std::min({ 200, maxWidth * 100 / w, maxHeight * 100 / h }));
-        const int outWidth = std::max(1, w * scale / 100), outHeight = std::max(1, h * scale / 100);
         std::vector<uint8_t> bits(static_cast<size_t>(w) * h, 0);
         const Gfx::RenderTarget target{ bits.data(), 0, 0, w, h, 0 };
         ctx.pushRenderTarget(target);
+        if (remapButtonFace)
+        {
+            // These legacy glyphs use the primary-colour ramp for their button
+            // face. Leaving it unremapped displays the palette's white placeholders.
+            image = ImageId::fromUInt32(image).withPrimary(Colour::grey).toUInt32();
+        }
         ctx.drawImage(ZoomLevel::full, -element->xOffset, -element->yOffset, image);
         ctx.popRenderTarget();
-        const int left = centre.x - outWidth / 2, top = centre.y - outHeight / 2;
+        int minX = w, minY = h, maxX = -1, maxY = -1;
         for (int y = 0; y < h; ++y)
         {
-            const int outTop = top + y * outHeight / h;
-            const int outBottom = top + (y + 1) * outHeight / h - 1;
+            for (int x = 0; x < w; ++x)
+            {
+                if (bits[static_cast<size_t>(y) * w + x] != 0)
+                {
+                    minX = std::min(minX, x);
+                    minY = std::min(minY, y);
+                    maxX = std::max(maxX, x);
+                    maxY = std::max(maxY, y);
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY)
+        {
+            return;
+        }
+        const int contentWidth = maxX - minX + 1, contentHeight = maxY - minY + 1;
+        const int scale = std::max(1, std::min(maxWidth * 100 / contentWidth, maxHeight * 100 / contentHeight));
+        const int outWidth = std::max(1, contentWidth * scale / 100), outHeight = std::max(1, contentHeight * scale / 100);
+        const int left = centre.x - outWidth / 2, top = centre.y - outHeight / 2;
+        for (int y = minY; y <= maxY; ++y)
+        {
+            const int outTop = top + (y - minY) * outHeight / contentHeight;
+            const int outBottom = top + (y - minY + 1) * outHeight / contentHeight - 1;
             if (outBottom < outTop)
             {
                 continue;
             }
-            for (int x = 0; x < w;)
+            for (int x = minX; x <= maxX;)
             {
                 const auto colour = bits[static_cast<size_t>(y) * w + x];
                 const int begin = x++;
-                while (x < w && bits[static_cast<size_t>(y) * w + x] == colour)
+                while (x <= maxX && bits[static_cast<size_t>(y) * w + x] == colour)
                 {
                     ++x;
                 }
-                const int outLeft = left + begin * outWidth / w;
-                const int outRight = left + x * outWidth / w - 1;
+                const int outLeft = left + (begin - minX) * outWidth / contentWidth;
+                const int outRight = left + (x - minX) * outWidth / contentWidth - 1;
                 if (colour != 0 && outRight >= outLeft)
                 {
                     ctx.fillRect(outLeft, outTop, outRight, outBottom, colour, Gfx::RectFlags::none);

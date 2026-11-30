@@ -168,6 +168,7 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
         auto& cState = getConstructionState();
         if (itemIndex != -1)
         {
+            removeConstructionGhosts();
             cState.lastSelectedSignal = cState.signalList[itemIndex];
             Scenario::getConstruction().signals[cState.trackType] = cState.signalList[itemIndex];
             self.invalidate();

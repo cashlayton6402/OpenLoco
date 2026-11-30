@@ -171,7 +171,7 @@ namespace OpenLoco::Ui::Windows::ToolTip
     void open(Ui::Window* window, int32_t widgetIndex, int32_t cursorX, int32_t cursorY)
     {
         WindowManager::close(WindowType::tooltip, 0);
-        if (window == nullptr || widgetIndex == kWidgetIndexNull)
+        if (Ui::isTouchInputEnabled() || window == nullptr || widgetIndex == kWidgetIndexNull)
         {
             return;
         }

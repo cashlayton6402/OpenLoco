@@ -500,6 +500,11 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
         }
 
         window->callOnMouseUp(widgetIndex, window->widgets[widgetIndex].id);
+        if (Ui::isMobileUi() && !isTabId)
+        {
+            _buildTargetVehicle = vehicleId;
+            sub_4B92A5(*window);
+        }
         return window;
     }
 
@@ -510,6 +515,21 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
 
     Window* openByType(VehicleType vehicleType)
     {
+        if (Ui::isMobileUi() && enumValue(vehicleType) >= 4)
+        {
+            const auto available = CompanyManager::getPlayerCompany()->availableVehicles;
+            if ((available & (1 << enumValue(vehicleType))) == 0)
+            {
+                for (int type = 0; type < 4; ++type)
+                {
+                    if (available & (1 << type))
+                    {
+                        vehicleType = static_cast<VehicleType>(type);
+                        break;
+                    }
+                }
+            }
+        }
         return open(enumValue(vehicleType), true);
     }
 
@@ -797,8 +817,8 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     {
         const auto selected = window.rowHover;
         auto w = getTopEditingVehicleWindow();
-        int32_t vehicleId = -1;
-        if (w != nullptr)
+        int32_t vehicleId = Ui::isMobileUi() ? _buildTargetVehicle : -1;
+        if (!Ui::isMobileUi() && w != nullptr)
         {
             vehicleId = w->number;
         }
@@ -1313,9 +1333,10 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             return;
         }
 
-        if (_buildTargetVehicle == -1)
+        const auto vehicleId = _buildTargetVehicle == -1 ? GameCommands::getLegacyReturnState().lastCreatedVehicleId : EntityId(_buildTargetVehicle);
+        if (_buildTargetVehicle == -1 || Ui::isMobileUi())
         {
-            auto vehicle = EntityManager::get<Vehicles::VehicleBase>(GameCommands::getLegacyReturnState().lastCreatedVehicleId);
+            auto vehicle = EntityManager::get<Vehicles::VehicleBase>(vehicleId);
             Vehicle::Details::open(vehicle);
         }
         sub_4B92A5(window);
@@ -1517,10 +1538,16 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 window.widgets[i].hidden = window.mobilePage == 0;
             }
             constexpr int order[] = { 2, 1, 0, 3, 4, 5 };
+            int row = 0;
             for (int i = 0; i < 6; ++i)
             {
                 const int index = widx::tab_build_new_trains + order[i];
-                place(index, 0, 28 + i * 60, 60, 56);
+                if (order[i] >= 4 && window.isDisabled(index))
+                {
+                    window.widgets[index].hidden = true;
+                    continue;
+                }
+                place(index, 0, 28 + row++ * 60, 60, 56);
                 window.widgets[index].events.draw = &Widgets::Button::draw;
                 window.widgets[index].text = StringIds::empty;
             }
@@ -1601,6 +1628,10 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             for (const auto& tab : _transportTypeTabInformation)
             {
                 const auto& widget = self.widgets[tab.widgetIndex];
+                if (widget.hidden)
+                {
+                    continue;
+                }
                 MobileTheme::button(drawingCtx, widget, self.currentTab == enumValue(tab.type));
                 MobileTheme::sprite(drawingCtx, { widget.midX(), widget.midY() }, Gfx::recolour(skin->img + tab.imageIds[0], CompanyManager::getPlayerCompanyColour()));
             }

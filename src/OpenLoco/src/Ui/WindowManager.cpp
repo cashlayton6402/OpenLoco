@@ -921,6 +921,34 @@ namespace OpenLoco::Ui::WindowManager
 
     void dispatchUpdateAll()
     {
+        if (Ui::isMobileUi() && SceneManager::isPlayMode())
+        {
+            // Apply navigation after input callbacks have returned: closing a window
+            // during another window's callback would invalidate static-vector references.
+            const auto isPage = [](const Window& w) {
+                return !w.hasFlags(WindowFlags::stickToBack | WindowFlags::stickToFront)
+                    && w.type != WindowType::dropdown && w.type != WindowType::error;
+            };
+            const auto top = std::find_if(_windows.rbegin(), _windows.rend(), isPage);
+            if (top != _windows.rend())
+            {
+                const auto type = top->type;
+                const auto number = top->number;
+                for (size_t i = 0; i < _windows.size();)
+                {
+                    auto& w = _windows[i];
+                    if (isPage(w) && (w.type != type || w.number != number))
+                    {
+                        close(&w);
+                        i = 0;
+                    }
+                    else
+                    {
+                        ++i;
+                    }
+                }
+            }
+        }
         std::for_each(_windows.rbegin(), _windows.rend(), [](auto& w) {
             w.callUpdate();
         });

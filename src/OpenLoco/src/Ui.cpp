@@ -105,12 +105,46 @@ namespace OpenLoco::Ui
             hideTouchKeyboard();
             _touchCursor.reset();
             _touchToolPosition.reset();
+            setTouchStationTarget(std::nullopt);
+            takeTouchToolTarget();
         }
         _touchInputEnabled = enabled;
     }
     bool isTouchInputEnabled() { return _touchInputEnabled; }
     void setTouchCursor(std::optional<Point> point) { _touchCursor = point; }
     void setTouchToolPosition(std::optional<Point> point) { _touchToolPosition = point; }
+    static std::optional<World::Pos3> _touchStationTarget;
+    void setTouchStationTarget(std::optional<World::Pos3> pos) { _touchStationTarget = pos; }
+    std::optional<World::Pos3> getTouchStationTarget() { return _touchStationTarget; }
+    static std::optional<World::Pos3> _nextTouchToolTarget;
+    void queueTouchToolTarget(const World::Pos3& pos) { _nextTouchToolTarget = pos; }
+    std::optional<World::Pos3> takeTouchToolTarget()
+    {
+        const auto next = _nextTouchToolTarget;
+        _nextTouchToolTarget.reset();
+        return next;
+    }
+    void followTouchConstruction(const World::Pos3& pos)
+    {
+        if (!isTouchInputEnabled() || !isMobileUi())
+        {
+            return;
+        }
+        auto* main = WindowManager::getMainWindow();
+        if (!main || !main->viewports[0])
+        {
+            return;
+        }
+        auto* viewport = main->viewports[0];
+        const auto screen = viewport->viewportToWindow(World::gameToScreen(pos, WindowManager::getCurrentRotation()));
+        if (screen.x < 168 || screen.x > width() - 100 || screen.y < 160 || screen.y > height() - 260)
+        {
+            main->viewportCentreOnTile(pos);
+            main->flags &= ~WindowFlags::scrollingToLocation;
+            main->viewportsUpdatePosition();
+            Gfx::invalidateScreen();
+        }
+    }
     void focusTouchKeyboard(WindowType type, uint16_t number, int16_t widgetIndex)
     {
         if (!_touchInputEnabled || _window == nullptr)

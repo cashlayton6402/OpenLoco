@@ -36,7 +36,6 @@ namespace OpenLoco::App
         uint16_t _windowNumber = 0;
         int16_t _widget = -1;
         size_t _scroll = 0;
-        float _zoom = 1;
         Ios::TouchPoint _panRemainder{};
         bool _pressed = false, _cancel = false;
         uint64_t _tool = 0;

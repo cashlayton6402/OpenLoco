@@ -92,6 +92,8 @@ namespace OpenLoco::Ui
         ZoomLevel zoom;      // 0x10
         uint8_t pad_11;      // 0x11
         ViewportFlags flags; // 0x12
+        // Ratio between the native sprite zoom level and the continuous touch view.
+        float smoothScale = 1.0f;
 
         constexpr bool contains(const viewport_pos& vpos)
         {
@@ -213,7 +215,7 @@ namespace OpenLoco::Ui
 
         [[nodiscard]] constexpr Point scaleTransform(const Point& uiPoint, const Viewport& vp)
         {
-            return Point{ vp.zoom.applyTo(uiPoint.x), vp.zoom.applyTo(uiPoint.y) };
+            return Point{ static_cast<int32_t>(vp.zoom.applyTo(uiPoint.x) * vp.smoothScale), static_cast<int32_t>(vp.zoom.applyTo(uiPoint.y) * vp.smoothScale) };
         }
 
         [[nodiscard]] constexpr Point viewOffsetTransform(const Point& point, const Viewport& vp)
@@ -236,7 +238,11 @@ namespace OpenLoco::Ui
 
         [[nodiscard]] constexpr Point scaleTransform(const Point& uiPoint, const Viewport& vp)
         {
-            return Point{ vp.zoom.applyInversedTo(uiPoint.x), vp.zoom.applyInversedTo(uiPoint.y) };
+            if (vp.smoothScale == 1.0f)
+            {
+                return Point{ vp.zoom.applyInversedTo(uiPoint.x), vp.zoom.applyInversedTo(uiPoint.y) };
+            }
+            return Point{ static_cast<int32_t>(uiPoint.x / (vp.zoom.applyTo(1) * vp.smoothScale)), static_cast<int32_t>(uiPoint.y / (vp.zoom.applyTo(1) * vp.smoothScale)) };
         }
 
         [[nodiscard]] constexpr Point viewOffsetTransform(const Point& point, const Viewport& vp)

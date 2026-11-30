@@ -186,7 +186,7 @@ namespace OpenLoco::Config
         WindowFrameStyle windowFrameStyle = WindowFrameStyle::background;
         UiProfile uiProfile = UiProfile::classic;
         uint8_t mobileMenuColour = 1;
-        uint8_t mobileMenuOpacity = 90;
+        uint8_t mobileMenuOpacity = 100;
         bool zoomToCursor = true;
 
         NewsType newsSettings[kMessageCriticalityCount] = {

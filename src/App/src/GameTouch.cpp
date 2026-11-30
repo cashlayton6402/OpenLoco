@@ -11,6 +11,7 @@
 #include <OpenLoco/Ui/Widget.h>
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Ui/Windows/Construction/Construction.h>
+#include <OpenLoco/Viewport.hpp>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_video.h>
 #include <algorithm>
@@ -97,7 +98,6 @@ namespace OpenLoco::App
     void GameTouch::pick(TouchPoint point)
     {
         _target = Target::none;
-        _zoom = 1;
         _panRemainder = {};
         const auto scale = Config::get().scaleFactor;
         const auto x = static_cast<int16_t>(point.x / scale), y = static_cast<int16_t>(point.y / scale);
@@ -171,6 +171,8 @@ namespace OpenLoco::App
     {
         _placement.reset();
         _mobilePreview.reset();
+        Ui::takeTouchToolTarget();
+        Ui::setTouchStationTarget(std::nullopt);
         Ui::setTouchBuildPreview(false);
         Ui::setTouchToolPosition(std::nullopt);
         if (auto* tool = ToolManager::toolGetActiveWindow())
@@ -207,6 +209,7 @@ namespace OpenLoco::App
                 pointer(action.point);
                 if (_target == Target::viewport && Input::hasFlag(Input::Flags::toolActive))
                 {
+                    Ui::setTouchStationTarget(std::nullopt);
                     Ui::setTouchToolPosition(point);
                     auto* tool = ToolManager::toolGetActiveWindow();
                     if (Ui::isMobileUi() && tool != nullptr && tool->type == WindowType::construction)
@@ -286,8 +289,8 @@ namespace OpenLoco::App
                 if (_target == Target::viewport && window->viewports[0] != nullptr && !window->hasFlags(WindowFlags::viewportNoScrolling))
                 {
                     const auto zoom = window->viewports[0]->zoom;
-                    _panRemainder.x -= action.delta.x / scale;
-                    _panRemainder.y -= action.delta.y / scale;
+                    _panRemainder.x -= action.delta.x / scale * window->viewports[0]->smoothScale;
+                    _panRemainder.y -= action.delta.y / scale * window->viewports[0]->smoothScale;
                     const auto dx = static_cast<int32_t>(_panRemainder.x), dy = static_cast<int32_t>(_panRemainder.y);
                     _panRemainder.x -= dx;
                     _panRemainder.y -= dy;
@@ -319,17 +322,8 @@ namespace OpenLoco::App
                     return;
                 }
                 pointer(action.point);
-                _zoom *= action.scale;
-                while (_zoom >= 1.25f)
-                {
-                    window->viewportZoomIn(true);
-                    _zoom /= 1.25f;
-                }
-                while (_zoom <= 0.8f)
-                {
-                    window->viewportZoomOut(true);
-                    _zoom *= 1.25f;
-                }
+                clearPreview();
+                window->viewportZoomContinuous(action.scale, point);
                 break;
             case TouchActionType::cancel:
                 Input::cancelTouchPointer();
@@ -375,9 +369,46 @@ namespace OpenLoco::App
                 _events.clear();
                 _gestures.reset();
             }
-            clearPreview();
+            const auto* tool = ToolManager::toolGetActiveWindow();
+            if (_mobileProfile == Ui::isMobileUi() && Ui::isMobileUi() && _mobilePreview
+                && tool && tool->type == WindowType::construction && tool->currentTab == 2)
+            {
+                // A signal type/direction change revalidates the same map anchor.
+                // It must not require the player to select the rail again.
+                const auto scale = Config::get().scaleFactor;
+                _previewSpecification = currentTool;
+                const Point anchor{ static_cast<int32_t>(_mobilePreview->x / scale), static_cast<int32_t>(_mobilePreview->y / scale) };
+                Ui::setTouchToolPosition(anchor);
+                if (auto* active = ToolManager::toolGetActiveWindow())
+                {
+                    active->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, anchor.x, anchor.y);
+                    Ui::setTouchBuildPreview(Windows::Construction::Common::hasGhostVisibilityFlag(Windows::Construction::GhostVisibilityFlags::signal));
+                }
+            }
+            else
+            {
+                clearPreview();
+            }
             _tool = currentTool;
             _mobileProfile = Ui::isMobileUi();
+        }
+        if (const auto next = Ui::takeTouchToolTarget(); next && Ui::isMobileUi() && Input::hasFlag(Input::Flags::toolActive))
+        {
+            Ui::followTouchConstruction(*next);
+            if (const auto* main = WindowManager::getMainWindow(); main && main->viewports[0])
+            {
+                const auto screen = main->viewports[0]->viewportToWindow(World::gameToScreen(*next, WindowManager::getCurrentRotation()));
+                const auto scale = Config::get().scaleFactor;
+                _mobilePreview = TouchPoint{ screen.x * scale, screen.y * scale };
+                _previewSpecification = currentTool;
+                Ui::setTouchToolPosition(screen);
+                Ui::setTouchStationTarget(*next);
+                if (auto* tool = ToolManager::toolGetActiveWindow())
+                {
+                    tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, screen.x, screen.y);
+                    Ui::setTouchBuildPreview(Windows::Construction::Common::hasGhostVisibilityFlag(Windows::Construction::GhostVisibilityFlags::station));
+                }
+            }
         }
         if (Ui::takeTouchBuildRequest() && _mobilePreview && currentTool == _previewSpecification
             && WindowManager::getCurrentModalType() == WindowType::undefined)

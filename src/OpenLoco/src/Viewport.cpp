@@ -24,6 +24,8 @@
 #include "World/TownManager.h"
 
 #include <algorithm>
+#include <cmath>
+#include <vector>
 #if OPENLOCO_PARALLEL_PAINTING
 #include <execution>
 #endif
@@ -45,7 +47,7 @@ namespace OpenLoco::Ui
     // 0x0045A0E7
     void Viewport::render(Gfx::DrawingContext& drawingCtx)
     {
-        const auto& rt = drawingCtx.currentRenderTarget();
+        const auto rt = drawingCtx.currentRenderTarget();
 
         auto uiRect = rt.getUiRect();
         auto viewRect = getUiRect();
@@ -54,7 +56,39 @@ namespace OpenLoco::Ui
         {
             return;
         }
-        paint(drawingCtx, uiRect.intersection(viewRect));
+        const auto rect = uiRect.intersection(viewRect);
+        if (smoothScale == 1.0f)
+        {
+            paint(drawingCtx, rect);
+            return;
+        }
+        const auto saved = *this;
+        const float scale = smoothScale;
+        const int left = x + static_cast<int>(std::floor((rect.left() - x) * scale));
+        const int top = y + static_cast<int>(std::floor((rect.top() - y) * scale));
+        const int right = x + static_cast<int>(std::ceil((rect.right() - x) * scale));
+        const int bottom = y + static_cast<int>(std::ceil((rect.bottom() - y) * scale));
+        const int sampleWidth = std::max(1, right - left), sampleHeight = std::max(1, bottom - top);
+        static thread_local std::vector<uint8_t> pixels;
+        pixels.assign(static_cast<size_t>(sampleWidth) * sampleHeight, 0);
+        const Gfx::RenderTarget sample{ pixels.data(), left, top, sampleWidth, sampleHeight, 0 };
+        width = std::max(1, static_cast<int>(width * scale));
+        height = std::max(1, static_cast<int>(height * scale));
+        smoothScale = 1.0f;
+        drawingCtx.pushRenderTarget(sample);
+        paint(drawingCtx, sample.getUiRect());
+        drawingCtx.popRenderTarget();
+        *this = saved;
+        for (int py = rect.top(); py < rect.bottom(); ++py)
+        {
+            auto* dest = rt.bits + (py - rt.y) * (rt.width + rt.pitch) + rect.left() - rt.x;
+            const int sy = std::clamp(y + static_cast<int>(std::floor((py - y) * scale)) - top, 0, sampleHeight - 1);
+            for (int px = rect.left(); px < rect.right(); ++px)
+            {
+                const int sx = std::clamp(x + static_cast<int>(std::floor((px - x) * scale)) - left, 0, sampleWidth - 1);
+                *dest++ = pixels[static_cast<size_t>(sy) * sampleWidth + sx];
+            }
+        }
     }
 
     // 0x0048DE97
