@@ -1,4 +1,5 @@
 #include "IosModData.h"
+#include <gtest/gtest.h>
 #include <iostream>
 
 namespace Mods = OpenLoco::Ios::Mods;
@@ -99,7 +100,7 @@ static Bytes zip(std::string name, Bytes content, bool compressed = false, uint3
     return result;
 }
 
-int main()
+static int runImportChecks()
 {
     const auto root = fs::temp_directory_path() / ("openloco-mod-test-" + std::to_string(std::random_device{}()));
     try
@@ -163,4 +164,9 @@ int main()
         fs::remove_all(root, ignored);
         return 1;
     }
+}
+
+TEST(IosMods, ImportValidationAndAtomicPublication)
+{
+    EXPECT_EQ(runImportChecks(), 0);
 }
