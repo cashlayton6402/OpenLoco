@@ -5,6 +5,7 @@
 #include "GameCommands/Company/ChangeCompanyColour.h"
 #include "GameCommands/GameCommands.h"
 #include "GameState.h"
+#include "Graphics/RenderTarget.h"
 #include "Localisation/Formatting.h"
 #include "MessageManager.h"
 #include "Objects/BridgeObject.h"
@@ -27,6 +28,7 @@
 #include "Ui/ScrollView.h"
 #include "Ui/ToolManager.h"
 #include "Ui/Widgets/ButtonWidget.h"
+#include "Ui/Widgets/ImageButtonWidget.h"
 #include "Ui/WindowManager.h"
 #include "Ui/Windows/Construction/Construction.h"
 #include "Vehicles/Vehicle.h"
@@ -41,6 +43,16 @@
 
 namespace OpenLoco::Ui::MobileLayout
 {
+    static void drawTouchTextButton(Gfx::DrawingContext& ctx, const Widget& widget, const WidgetState& state)
+    {
+        auto face = widget;
+        face.left = face.top = 0;
+        face.right = widget.width() - 1;
+        face.bottom = widget.height() - 1;
+        MobileTheme::button(ctx, face, state.activated, state.disabled);
+        MobileTheme::text(ctx, { 6, widget.height() / 2 - 12 }, widget.width() - 12, widget.text, FormatArgumentsView(widget.textArgs));
+    }
+
     static void drawTouchClose(Gfx::DrawingContext& ctx, const Widget& widget, const WidgetState& state)
     {
         auto face = widget;
@@ -57,6 +69,93 @@ namespace OpenLoco::Ui::MobileLayout
         }
     }
 
+    static bool usesScaledTouchLayout(const Window& w)
+    {
+        return Ui::isTouchInputEnabled() && (w.type == WindowType::cheats || w.type == WindowType::station || w.type == WindowType::industry);
+    }
+
+    void restoreTouchLayout(Window& w)
+    {
+        if (usesScaledTouchLayout(w) && !w.touchBaseWidgets.empty())
+        {
+            w.widgets.assign(w.touchBaseWidgets.begin(), w.touchBaseWidgets.end());
+            w.width = w.touchBaseSize.width;
+            w.height = w.touchBaseSize.height;
+        }
+    }
+
+    bool drawTouchScaled(Window& w, Gfx::DrawingContext& ctx)
+    {
+        if (!usesScaledTouchLayout(w) || w.touchBaseWidgets.empty() || !w.eventHandlers->draw)
+        {
+            return false;
+        }
+        const auto widgets = w.widgets;
+        const auto size = w.size();
+        const auto rt = ctx.currentRenderTarget();
+        std::vector<uint8_t> pixels(w.touchBaseSize.width * w.touchBaseSize.height);
+        const Gfx::RenderTarget sample{ pixels.data(), 0, 0, w.touchBaseSize.width, w.touchBaseSize.height, 0 };
+        const auto viewport = w.viewports[0] ? std::make_optional(*w.viewports[0]) : std::nullopt;
+        const auto scrollAreas = std::to_array(w.scrollAreas);
+        restoreTouchLayout(w);
+        for (auto& area : w.scrollAreas)
+        {
+            area.contentOffsetX /= w.touchRenderScale;
+            area.contentOffsetY /= w.touchRenderScale;
+            area.contentWidth /= w.touchRenderScale;
+            area.contentHeight /= w.touchRenderScale;
+        }
+        for (size_t i = 0; i < w.widgets.size(); ++i)
+        {
+            if (w.widgets[i].type == WidgetType::scrollview)
+            {
+                ScrollView::updateThumbs(w, static_cast<WidgetIndex_t>(i));
+            }
+        }
+        if (viewport)
+        {
+            for (const auto& widget : w.widgets)
+            {
+                if (widget.type == WidgetType::viewport)
+                {
+                    auto& vp = *w.viewports[0];
+                    const auto centerX = vp.viewX + vp.viewWidth / 2;
+                    const auto centerY = vp.viewY + vp.viewHeight / 2;
+                    vp.x = widget.left + 1;
+                    vp.y = widget.top + 1;
+                    vp.width = widget.width() - 2;
+                    vp.height = widget.height() - 2;
+                    vp.viewWidth = vp.zoom.applyTo(vp.width);
+                    vp.viewHeight = vp.zoom.applyTo(vp.height);
+                    vp.viewX = centerX - vp.viewWidth / 2;
+                    vp.viewY = centerY - vp.viewHeight / 2;
+                }
+            }
+        }
+        ctx.pushRenderTarget(sample);
+        ctx.clear(Colours::getShade(w.getColour(WindowColour::secondary).c(), 4));
+        w.eventHandlers->draw(w, ctx);
+        ctx.popRenderTarget();
+        if (viewport)
+        {
+            *w.viewports[0] = *viewport;
+        }
+        std::copy(scrollAreas.begin(), scrollAreas.end(), w.scrollAreas);
+        w.widgets = widgets;
+        w.width = size.width;
+        w.height = size.height;
+        for (int y = std::max(0, rt.y); y < std::min<int>(w.height, rt.y + rt.height); ++y)
+        {
+            auto* dest = rt.bits + (y - rt.y) * (rt.width + rt.pitch);
+            const int sy = std::min<int>(sample.height - 1, y / w.touchRenderScale);
+            for (int x = std::max(0, rt.x); x < std::min<int>(w.width, rt.x + rt.width); ++x)
+            {
+                dest[x - rt.x] = pixels[sy * sample.width + std::min<int>(sample.width - 1, x / w.touchRenderScale)];
+            }
+        }
+        return true;
+    }
+
     void prepareTouch(Window& w)
     {
         auto put = [&](Widget& widget, int x, int y, int width, int height) {
@@ -65,6 +164,28 @@ namespace OpenLoco::Ui::MobileLayout
             widget.top = y;
             widget.bottom = y + height - 1;
         };
+        if (usesScaledTouchLayout(w))
+        {
+            for (auto& widget : w.widgets)
+            {
+                if (widget.tooltip == StringIds::tooltip_close_window)
+                {
+                    put(widget, w.width - 24, 1, 22, 18);
+                }
+            }
+            w.touchBaseWidgets.assign(w.widgets.begin(), w.widgets.end());
+            w.touchBaseSize = w.size();
+            w.touchRenderScale = std::min({ 3.0f, float(Ui::width() - 32) / w.width, float(Ui::height() - 112) / w.height });
+            for (auto& widget : w.widgets)
+            {
+                put(widget, widget.left * w.touchRenderScale, widget.top * w.touchRenderScale, widget.width() * w.touchRenderScale, widget.height() * w.touchRenderScale);
+            }
+            w.width *= w.touchRenderScale;
+            w.height *= w.touchRenderScale;
+            w.x = (Ui::width() - w.width) / 2;
+            w.y = 56;
+            return;
+        }
         if (Ui::isMobileUi() && w.type == WindowType::vehicle)
         {
             if (w.touchBaseWidgets.empty())
@@ -73,10 +194,18 @@ namespace OpenLoco::Ui::MobileLayout
                 w.touchBaseSize = w.size();
             }
             const auto base = w.touchBaseSize;
-            w.width = std::min<int>(900, Ui::width() - 104);
-            w.height = std::min<int>(560, Ui::height() - 168);
+            const bool details = w.currentTab == 1;
+            w.width = std::min<int>(details ? 900 : 540, Ui::width() - 104);
+            w.height = std::min<int>(details ? 440 : 370, Ui::height() - 168);
             w.x = 80;
             w.y = 64;
+            const bool shopping = WindowManager::find(WindowType::buildVehicle) && details;
+            if (shopping)
+            {
+                w.width = std::min<int>(900, Ui::width() - 104);
+                w.height = 268;
+                w.y = Ui::height() - 298;
+            }
             w.rowHeight = std::max<int>(44, w.rowHeight);
             w.flags |= WindowFlags::transparent | WindowFlags::noBackground;
             const auto isAction = [](const Widget& widget) {
@@ -109,13 +238,28 @@ namespace OpenLoco::Ui::MobileLayout
                 }
                 else if (i >= 4 && i <= 8)
                 {
-                    put(widget, 0, 32 + static_cast<int>(i - 4) * 64, 60, 60);
+                    if (shopping)
+                    {
+                        put(widget, 64 + static_cast<int>(i - 4) * 60, 32, 56, 44);
+                    }
+                    else
+                    {
+                        put(widget, 0, 32 + static_cast<int>(i - 4) * 60, 56, 56);
+                    }
                 }
                 else if (i > 8)
                 {
                     if (isAction(original))
                     {
-                        put(widget, w.width - columns * 60 + action % columns * 60, 56 + action / columns * 60, 56, 56);
+                        if (shopping)
+                        {
+                            const int dockColumns = std::max(1, (w.width - 368) / 48);
+                            put(widget, 368 + action % dockColumns * 48, 32 + action / dockColumns * 48, 44, 44);
+                        }
+                        else
+                        {
+                            put(widget, w.width - columns * 60 + action % columns * 60, 56 + action / columns * 60, 56, 56);
+                        }
                         if (!widget.hidden)
                         {
                             ++action;
@@ -128,17 +272,51 @@ namespace OpenLoco::Ui::MobileLayout
                     if (widget.type == WidgetType::scrollview)
                     {
                         widget.bottom = std::min<int>(widget.bottom, w.height - 104);
+                        if (shopping)
+                        {
+                            widget.hidden = true;
+                        }
                     }
                     if (widget.type == WidgetType::viewport && w.viewports[0])
                     {
                         auto* viewport = w.viewports[0];
-                        viewport->x = w.x + widget.left;
-                        viewport->y = w.y + widget.top;
+                        viewport->x = widget.left;
+                        viewport->y = widget.top;
                         viewport->width = widget.width();
                         viewport->height = widget.height();
                         viewport->viewWidth = viewport->zoom.applyTo(viewport->width) * viewport->smoothScale;
                         viewport->viewHeight = viewport->zoom.applyTo(viewport->height) * viewport->smoothScale;
                     }
+                }
+            }
+        }
+        if (Ui::isMobileUi() && w.type == WindowType::vehicle && w.currentTab == 4)
+        {
+            auto byId = [&](WidgetId id, int x, int y, int width, int height) {
+                for (auto& widget : w.widgets)
+                {
+                    if (widget.id == id)
+                    {
+                        put(widget, x, y, width, height);
+                    }
+                }
+            };
+            byId(WidgetId("localMode"), 68, 36, 144, 44);
+            byId(WidgetId("expressMode"), 216, 36, 144, 44);
+            byId(WidgetId("routeList"), 68, 88, w.width - 196, w.height - 156);
+            const WidgetId copy("copy_routes"), paste("paste_routes");
+            if (std::none_of(w.widgets.begin(), w.widgets.end(), [&](const auto& widget) { return widget.id == copy; }))
+            {
+                w.widgets.push_back(Widgets::Button(copy, { 0, 0 }, { 140, 44 }, WindowColour::secondary, StringIds::touch_copy_routes));
+                w.widgets.push_back(Widgets::Button(paste, { 0, 0 }, { 140, 44 }, WindowColour::secondary, StringIds::touch_paste_routes));
+            }
+            byId(copy, 68, w.height - 60, 160, 44);
+            byId(paste, 232, w.height - 60, 160, 44);
+            for (auto& widget : w.widgets)
+            {
+                if (widget.id == copy || widget.id == paste)
+                {
+                    widget.events.draw = &drawTouchTextButton;
                 }
             }
         }
@@ -251,10 +429,12 @@ namespace OpenLoco::Ui::MobileLayout
                 else if (widget.id == WidgetId("okButton"))
                 {
                     put(widget, 12, 114, w.width / 2 - 20, 44);
+                    widget.events.draw = &drawTouchTextButton;
                 }
                 else if (widget.id == WidgetId("cancelButton"))
                 {
                     put(widget, w.width / 2 + 8, 114, w.width / 2 - 20, 44);
+                    widget.events.draw = &drawTouchTextButton;
                 }
             }
             w.x = (Ui::width() - w.width) / 2;
@@ -285,6 +465,7 @@ namespace OpenLoco::Ui::MobileLayout
                 else if (widget.id == WidgetId("ok"))
                 {
                     put(widget, w.width - 112, 150, 104, 44);
+                    widget.events.draw = &drawTouchTextButton;
                 }
                 else if (widget.id == WidgetId("charLimit"))
                 {
@@ -296,16 +477,19 @@ namespace OpenLoco::Ui::MobileLayout
         }
         if (w.type == WindowType::fileBrowserPrompt)
         {
+            // Keep filename and Save above the landscape iPad keyboard.
+            w.x = (Ui::width() - w.width) / 2;
+            w.y = 48;
             w.rowHeight = 40;
             for (auto& widget : w.widgets)
             {
                 if (widget.id == WidgetId("parent_button"))
                 {
-                    put(widget, w.width - 100, 38, 44, 44);
+                    put(widget, w.width - 100, 50, 44, 44);
                 }
                 else if (widget.id == WidgetId("home_button"))
                 {
-                    put(widget, w.width - 52, 38, 44, 44);
+                    put(widget, w.width - 52, 50, 44, 44);
                 }
                 else if (widget.id == WidgetId("folder_path"))
                 {
@@ -314,6 +498,7 @@ namespace OpenLoco::Ui::MobileLayout
                 else if (widget.id == WidgetId("ok_button"))
                 {
                     put(widget, w.width - 112, w.height - 52, 104, 44);
+                    widget.events.draw = &drawTouchTextButton;
                 }
                 else if (widget.id == WidgetId("text_filename"))
                 {
@@ -321,7 +506,7 @@ namespace OpenLoco::Ui::MobileLayout
                 }
                 else if (widget.id == WidgetId("scrollview"))
                 {
-                    widget.top = 88;
+                    widget.top = 100;
                     widget.bottom = w.height - 112;
                 }
             }
@@ -711,7 +896,7 @@ namespace OpenLoco::Ui::MobileLayout
                     ++item;
                     x = startX + (item % columns) * size;
                 }
-                x = w.width - (road ? 5 : 3) * 64 - 72;
+                x = w.width - (road ? 5 : 3) * 64 - 136;
                 for (int i = C::Construction::steep_slope_down; i <= C::Construction::steep_slope_up; ++i)
                 {
                     if (w.widgets[i].hidden)
@@ -729,6 +914,11 @@ namespace OpenLoco::Ui::MobileLayout
                 if (!w.widgets[C::Construction::rotate_90].hidden)
                 {
                     place(w, WidgetId("rotate_90"), w.width - 72, w.height - 64 * (rows + 1), 60, 60);
+                    extra(w, WidgetId("mobile_rotate_back"), w.width - 136, w.height - 64 * (rows + 1), 60, 60);
+                    auto& back = w.widgets[find(w, WidgetId("mobile_rotate_back"))];
+                    back.type = WidgetType::buttonWithImage;
+                    back.image = ImageIds::construction_left_turnaround;
+                    back.events.draw = &Widgets::ImageButton::draw;
                 }
                 if (w.mobilePage == 1)
                 {
@@ -886,6 +1076,15 @@ namespace OpenLoco::Ui::MobileLayout
             {
                 const auto type = tracks[i];
                 Dropdown::add(i, (type & 0x80) != 0 ? ObjectManager::get<RoadObject>(type & 0x7F)->name : ObjectManager::get<TrackObject>(type)->name);
+            }
+            return true;
+        }
+        if (w.type == WindowType::construction && w.currentTab == 0 && id == WidgetId("mobile_rotate_back"))
+        {
+            const auto rotate = find(w, WidgetId("rotate_90"));
+            for (int i = 0; i < 3; ++i)
+            {
+                w.callOnMouseUp(rotate, WidgetId("rotate_90"));
             }
             return true;
         }

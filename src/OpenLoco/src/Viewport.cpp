@@ -236,6 +236,7 @@ namespace OpenLoco::Ui
             sess.generate();
             sess.arrangeStructs();
             sess.drawStructs(columnDrawingCtx);
+            drawTouchCatchment(columnDrawingCtx, zoom);
             // Climate code used to draw here.
 
             if (!SceneManager::isTitleMode())

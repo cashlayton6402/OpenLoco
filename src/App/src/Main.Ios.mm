@@ -274,6 +274,8 @@ namespace
         bool smokeResultWritten = false;
         bool smokeTest = false;
         bool background = false;
+        bool checkpointPending = false;
+        UIBackgroundTaskIdentifier checkpointTask = UIBackgroundTaskInvalid;
         bool layoutTest = false;
         NSString* layoutSession = nil;
         OpenLoco::App::EngineSession engine;
@@ -690,6 +692,18 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
             return SDL_APP_CONTINUE;
         case SDL_EVENT_WILL_ENTER_BACKGROUND:
             app.background = true;
+            app.checkpointPending = app.engine.running();
+            if (app.checkpointPending && app.checkpointTask == UIBackgroundTaskInvalid)
+            {
+                app.checkpointTask = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Preserve OpenLoco session"
+                                                                                expirationHandler:^{
+                                                                                    if (app.checkpointTask != UIBackgroundTaskInvalid)
+                                                                                    {
+                                                                                        [UIApplication.sharedApplication endBackgroundTask:app.checkpointTask];
+                                                                                        app.checkpointTask = UIBackgroundTaskInvalid;
+                                                                                    }
+                                                                                }];
+            }
             OpenLoco::Platform::setUiSuspended(true);
             if (app.engine.running())
             {
@@ -732,6 +746,24 @@ SDL_AppResult SDL_AppIterate(void* appstate)
     if (app.inEngineCall)
     {
         return SDL_APP_CONTINUE;
+    }
+    if (app.checkpointPending)
+    {
+        app.checkpointPending = false;
+        try
+        {
+            EngineCall guard(app.inEngineCall);
+            app.engine.checkpoint();
+        }
+        catch (const std::exception& error)
+        {
+            SDL_Log("Session recovery: %s", error.what());
+        }
+        if (app.checkpointTask != UIBackgroundTaskInvalid)
+        {
+            [UIApplication.sharedApplication endBackgroundTask:app.checkpointTask];
+            app.checkpointTask = UIBackgroundTaskInvalid;
+        }
     }
     if (app.terminating)
     {
@@ -913,6 +945,11 @@ void SDL_AppQuit(void* appstate, SDL_AppResult)
         {
             app->smoke.fail("application-exited-before-smoke-completion");
             writeSmokeResult(*app);
+        }
+        if (app->checkpointTask != UIBackgroundTaskInvalid)
+        {
+            [UIApplication.sharedApplication endBackgroundTask:app->checkpointTask];
+            app->checkpointTask = UIBackgroundTaskInvalid;
         }
         app->touch.detach();
         app->engine.stop();

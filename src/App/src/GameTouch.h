@@ -1,5 +1,6 @@
 #pragma once
 #include "IosGameInput.h"
+#include <OpenLoco/Engine/World.hpp>
 #include <SDL3/SDL_events.h>
 #include <deque>
 #include <optional>
@@ -29,6 +30,7 @@ namespace OpenLoco::App
         Ios::TouchGestures _gestures;
         Ios::TouchPlacement _placement;
         std::optional<Ios::TouchPoint> _mobilePreview;
+        std::optional<OpenLoco::World::Pos3> _mobileMapAnchor;
         uint64_t _previewSpecification = 0;
         bool _mobileProfile = false;
         Target _target = Target::none;

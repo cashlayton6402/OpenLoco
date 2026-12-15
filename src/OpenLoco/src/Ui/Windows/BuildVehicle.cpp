@@ -871,9 +871,15 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     {
         if (Ui::isMobileUi() && id == WidgetId("mobile_shop_new"))
         {
+            const auto number = window.number;
             _buildTargetVehicle = -1;
-            sub_4B92A5(window);
-            window.invalidate();
+            WindowManager::close(WindowType::vehicle);
+            if (auto* shop = WindowManager::find(WindowType::buildVehicle, number))
+            {
+                shop->mobileLinkedVehicle = 0xFFFF;
+                sub_4B92A5(*shop);
+                shop->invalidate();
+            }
             return;
         }
         if (Ui::isMobileUi() && id == WidgetId("mobile_shop_view"))
@@ -883,6 +889,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 auto* vehicle = EntityManager::get<Vehicles::VehicleBase>(EntityId(_buildTargetVehicle));
                 if (vehicle != nullptr)
                 {
+                    WindowManager::close(WindowType::buildVehicle);
                     Vehicle::Details::open(vehicle);
                 }
             }
@@ -1232,10 +1239,10 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     {
         if (Ui::isMobileUi())
         {
-            const Ui::Size size{ static_cast<uint16_t>(std::clamp<int>(Ui::width() - 172, 500, 848)), static_cast<uint16_t>(std::clamp<int>(Ui::height() - 230, 430, 600)) };
+            const Ui::Size size{ static_cast<uint16_t>(std::clamp<int>(Ui::width() - 172, 500, 848)), static_cast<uint16_t>(WindowManager::find(WindowType::vehicle) ? std::max(260, Ui::height() - 368) : std::min(560, Ui::height() - 200)) };
             window.setSizeBounds(size, size);
             window.x = 80;
-            window.y = 150;
+            window.y = 64;
             return;
         }
         window.flags |= WindowFlags::resizable;
@@ -1294,9 +1301,9 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     }
 
     // 0x4C37B9
-    static void getScrollSize(Ui::Window& window, [[maybe_unused]] uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
+    static void getScrollSize(Ui::Window& window, uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
     {
-        scrollHeight = window.rowCount * window.rowHeight;
+        scrollHeight = Ui::isMobileUi() && scrollIndex == scrollIdx::vehicle_preview ? 640 : window.rowCount * window.rowHeight;
     }
 
     // 0x4C384B
@@ -1352,19 +1359,29 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             return;
         }
 
+        const auto shopNumber = window.number;
         const auto vehicleId = _buildTargetVehicle == -1 ? GameCommands::getLegacyReturnState().lastCreatedVehicleId : EntityId(_buildTargetVehicle);
         if (Ui::isMobileUi())
         {
             // Keep the shop open while assembling a consist. Its explicit target
             // survives without an editing window underneath it.
             _buildTargetVehicle = enumValue(vehicleId);
+            window.mobileLinkedVehicle = enumValue(vehicleId);
+            auto* details = Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(vehicleId));
+            if (details)
+            {
+                details->invalidate();
+            }
         }
         else if (_buildTargetVehicle == -1)
         {
             auto vehicle = EntityManager::get<Vehicles::VehicleBase>(vehicleId);
             Vehicle::Details::open(vehicle);
         }
-        sub_4B92A5(window);
+        if (auto* shop = WindowManager::find(WindowType::buildVehicle, shopNumber))
+        {
+            sub_4B92A5(*shop);
+        }
     }
 
     // 0x4C3802
@@ -1473,6 +1490,11 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
 
         window.widgets[widx::caption].text = window.currentTab + StringIds::build_trains;
 
+        if (Ui::isMobileUi())
+        {
+            window.height = WindowManager::find(WindowType::vehicle) ? std::max(260, Ui::height() - 368) : std::min(560, Ui::height() - 200);
+            window.y = 64;
+        }
         auto width = window.width;
         auto height = window.height;
 
@@ -1584,7 +1606,8 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             }
             const int listTop = window.mobilePage ? 144 : 48;
             place(widx::scrollview_vehicle_selection, 70, listTop, listRight - 78, height - listTop - 48);
-            place(widx::scrollview_vehicle_preview, listRight + 8, 36, width - listRight - 16, 74);
+            place(widx::scrollview_vehicle_preview, listRight + 8, 36, width - listRight - 16, height - 160);
+            window.widgets[widx::scrollview_vehicle_preview].content = 2;
             window.widgets[widx::scrollview_vehicle_preview].hidden = window.rowHover == -1;
             place(widx::buy_vehicle, width - 68, height - 64, 60, 56);
             window.widgets[widx::buy_vehicle].hidden = window.rowHover == -1;
@@ -1650,89 +1673,8 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     }
 
     // 0x4C2F23
-    static void draw(Ui::Window& self, Gfx::DrawingContext& drawingCtx)
+    static void formatVehicleStats(Window& self)
     {
-        auto tr = Gfx::TextRenderer(drawingCtx);
-
-        if (Ui::isMobileUi())
-        {
-            const auto listRight = self.widgets[widx::panel].right + 1;
-            MobileTheme::panel(drawingCtx, 64, 0, listRight - 64, self.height, StringIds::mobile_available_trains + self.currentTab);
-            if (self.rowHover != -1)
-            {
-                MobileTheme::panel(drawingCtx, listRight + 4, 0, self.width - listRight - 4, self.height, ObjectManager::get<VehicleObject>(self.rowHover)->name);
-            }
-            self.draw(drawingCtx);
-            const auto& filter = self.widgets[widx::buy_vehicle + 1];
-            MobileTheme::button(drawingCtx, filter, self.mobilePage != 0);
-            const auto ink = Colours::getShade(Colour::yellow, 7);
-            for (int band = 0; band < 12; ++band)
-            {
-                drawingCtx.fillRect(filter.midX() - 14 + band, filter.midY() - 10 + band, filter.midX() + 14 - band, filter.midY() - 10 + band, ink, Gfx::RectFlags::none);
-            }
-            drawingCtx.fillRect(filter.midX() - 3, filter.midY(), filter.midX() + 3, filter.midY() + 11, ink, Gfx::RectFlags::none);
-            const auto* skin = ObjectManager::get<InterfaceSkinObject>();
-            for (const auto& tab : _transportTypeTabInformation)
-            {
-                const auto& widget = self.widgets[tab.widgetIndex];
-                if (widget.hidden)
-                {
-                    continue;
-                }
-                MobileTheme::button(drawingCtx, widget, self.currentTab == enumValue(tab.type));
-                MobileTheme::sprite(drawingCtx, { widget.midX(), widget.midY() }, Gfx::recolour(skin->img + tab.imageIds[0], CompanyManager::getPlayerCompanyColour()));
-            }
-            drawTrackTypeTabs(self, drawingCtx);
-            if (self.mobilePage)
-            {
-                drawSearchBox(self, drawingCtx);
-            }
-        }
-        else
-        {
-            self.draw(drawingCtx);
-            drawTransportTypeTabs(self, drawingCtx);
-            drawTrackTypeTabs(self, drawingCtx);
-            drawSearchBox(self, drawingCtx);
-        }
-
-        {
-            auto bottomLeftMessage = StringIds::select_new_vehicle;
-            FormatArguments args{};
-            if (_buildTargetVehicle != -1)
-            {
-                auto vehicle = EntityManager::get<Vehicles::VehicleHead>(EntityId(_buildTargetVehicle));
-                if (vehicle != nullptr)
-                {
-                    args.push(vehicle->name);
-                    args.push(vehicle->ordinalNumber);
-                    bottomLeftMessage = StringIds::select_vehicle_to_add_to_string_id;
-                }
-            }
-
-            auto point = Point(2, self.height - 13);
-            tr.drawStringLeftClipped(point, self.width - 186, Colour::black, bottomLeftMessage, args);
-        }
-
-        if (_cargoSupportedFilter != 0xFF && _cargoSupportedFilter != 0xFE)
-        {
-            auto cargoObj = ObjectManager::get<CargoObject>(_cargoSupportedFilter);
-
-            FormatArguments args{};
-            args.push(StringIds::cargoIdSprite);
-            args.push(cargoObj->name);
-            args.push(cargoObj->unitInlineSprite);
-
-            auto& widget = self.widgets[widx::cargoLabel];
-            auto point = Point(widget.left + 2, widget.top);
-            tr.drawStringLeftClipped(point, widget.width() - 15, Colour::black, StringIds::wcolour2_stringid, args);
-        }
-
-        if (self.rowHover == -1)
-        {
-            return;
-        }
-
         auto vehicleObj = ObjectManager::get<VehicleObject>(self.rowHover);
         auto buffer = StringManager::getBufferString(StringIds::buffer_1250);
 
@@ -1848,20 +1790,102 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
         }
 
         vehicleObj->getCargoString(buffer);
+    }
 
-        auto x = Ui::isMobileUi() ? self.widgets[widx::scrollview_vehicle_preview].left + 4 : self.widgets[widx::scrollview_vehicle_selection].right + 2;
-        auto y = self.widgets[widx::scrollview_vehicle_preview].bottom + 2;
+    static void draw(Ui::Window& self, Gfx::DrawingContext& drawingCtx)
+    {
+        auto tr = Gfx::TextRenderer(drawingCtx);
+
         if (Ui::isMobileUi())
         {
-            MobileTheme::wrappedText(drawingCtx, { x + 8, y }, self.width - x - 12, self.height - y - 72, StringIds::buffer_1250);
-            const auto& buy = self.widgets[widx::buy_vehicle];
-            MobileTheme::button(drawingCtx, buy, false, self.isDisabled(widx::buy_vehicle));
-            MobileTheme::plusMinus(drawingCtx, { buy.midX(), buy.midY() }, true, !self.isDisabled(widx::buy_vehicle));
+            const auto listRight = self.widgets[widx::panel].right + 1;
+            MobileTheme::panel(drawingCtx, 64, 0, listRight - 64, self.height, StringIds::mobile_available_trains + self.currentTab);
+            if (self.rowHover != -1)
+            {
+                MobileTheme::panel(drawingCtx, listRight + 4, 0, self.width - listRight - 4, self.height, ObjectManager::get<VehicleObject>(self.rowHover)->name);
+            }
+            self.draw(drawingCtx);
+            const auto& filter = self.widgets[widx::buy_vehicle + 1];
+            MobileTheme::button(drawingCtx, filter, self.mobilePage != 0);
+            const auto ink = Colours::getShade(Colour::yellow, 7);
+            for (int band = 0; band < 12; ++band)
+            {
+                drawingCtx.fillRect(filter.midX() - 14 + band, filter.midY() - 10 + band, filter.midX() + 14 - band, filter.midY() - 10 + band, ink, Gfx::RectFlags::none);
+            }
+            drawingCtx.fillRect(filter.midX() - 3, filter.midY(), filter.midX() + 3, filter.midY() + 11, ink, Gfx::RectFlags::none);
+            const auto* skin = ObjectManager::get<InterfaceSkinObject>();
+            for (const auto& tab : _transportTypeTabInformation)
+            {
+                const auto& widget = self.widgets[tab.widgetIndex];
+                if (widget.hidden)
+                {
+                    continue;
+                }
+                MobileTheme::button(drawingCtx, widget, self.currentTab == enumValue(tab.type));
+                MobileTheme::sprite(drawingCtx, { widget.midX(), widget.midY() }, Gfx::recolour(skin->img + tab.imageIds[0], CompanyManager::getPlayerCompanyColour()));
+            }
+            drawTrackTypeTabs(self, drawingCtx);
+            if (self.mobilePage)
+            {
+                drawSearchBox(self, drawingCtx);
+            }
         }
         else
         {
-            tr.drawStringLeftWrapped(Point(x, y), 180, Colour::black, StringIds::buffer_1250);
+            self.draw(drawingCtx);
+            drawTransportTypeTabs(self, drawingCtx);
+            drawTrackTypeTabs(self, drawingCtx);
+            drawSearchBox(self, drawingCtx);
         }
+
+        {
+            auto bottomLeftMessage = StringIds::select_new_vehicle;
+            FormatArguments args{};
+            if (_buildTargetVehicle != -1)
+            {
+                auto vehicle = EntityManager::get<Vehicles::VehicleHead>(EntityId(_buildTargetVehicle));
+                if (vehicle != nullptr)
+                {
+                    args.push(vehicle->name);
+                    args.push(vehicle->ordinalNumber);
+                    bottomLeftMessage = StringIds::select_vehicle_to_add_to_string_id;
+                }
+            }
+
+            auto point = Point(2, self.height - 13);
+            tr.drawStringLeftClipped(point, self.width - 186, Colour::black, bottomLeftMessage, args);
+        }
+
+        if (_cargoSupportedFilter != 0xFF && _cargoSupportedFilter != 0xFE)
+        {
+            auto cargoObj = ObjectManager::get<CargoObject>(_cargoSupportedFilter);
+
+            FormatArguments args{};
+            args.push(StringIds::cargoIdSprite);
+            args.push(cargoObj->name);
+            args.push(cargoObj->unitInlineSprite);
+
+            auto& widget = self.widgets[widx::cargoLabel];
+            auto point = Point(widget.left + 2, widget.top);
+            tr.drawStringLeftClipped(point, widget.width() - 15, Colour::black, StringIds::wcolour2_stringid, args);
+        }
+
+        if (self.rowHover == -1)
+        {
+            return;
+        }
+
+        if (Ui::isMobileUi())
+        {
+            const auto& buy = self.widgets[widx::buy_vehicle];
+            MobileTheme::button(drawingCtx, buy, false, self.isDisabled(widx::buy_vehicle));
+            MobileTheme::plusMinus(drawingCtx, { buy.midX(), buy.midY() }, true, !self.isDisabled(widx::buy_vehicle));
+            return;
+        }
+        formatVehicleStats(self);
+        const auto x = self.widgets[widx::scrollview_vehicle_selection].right + 2;
+        const auto y = self.widgets[widx::scrollview_vehicle_preview].bottom + 2;
+        tr.drawStringLeftWrapped(Point(x, y), 180, Colour::black, StringIds::buffer_1250);
     }
 
     // 0x4C3307
@@ -1995,6 +2019,8 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 drawVehicleOverview(drawingCtx, { previewCentre, 37 }, window.rowHover, yaw, roll, CompanyManager::getControllingId());
                 if (Ui::isMobileUi())
                 {
+                    formatVehicleStats(window);
+                    MobileTheme::wrappedText(drawingCtx, { 8, 82 }, window.widgets[widx::scrollview_vehicle_preview].width() - 32, 550, StringIds::buffer_1250);
                     break;
                 }
 

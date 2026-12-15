@@ -164,7 +164,11 @@ namespace OpenLoco::Scenes::GameScene
 
                 auto yesterday = calcDate(getCurrentDay() - 1);
                 auto today = calcDate(getCurrentDay());
+                const auto era = getGameState().flags & GameStateFlags::heldYearMask;
                 setDate(today);
+                // Economic/cargo time remains monotonic. The held year or
+                // accumulated offset survives each daily calendar update.
+                getGameState().flags = (getGameState().flags & ~GameStateFlags::heldYearMask) | era;
                 Scenario::tickSnowLine(today.dayOfYear);
                 WindowManager::invalidate(WindowType::timePanel);
 

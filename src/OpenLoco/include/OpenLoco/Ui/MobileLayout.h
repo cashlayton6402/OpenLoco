@@ -12,6 +12,8 @@ namespace OpenLoco::Ui
     {
         void prepare(Window& window);
         void prepareTouch(Window& window);
+        void restoreTouchLayout(Window& window);
+        bool drawTouchScaled(Window& window, Gfx::DrawingContext& ctx);
         bool draw(Window& window, Gfx::DrawingContext& ctx);
         bool drawScroll(Window& window, Gfx::DrawingContext& ctx, uint32_t index);
         bool mouseUp(Window& window, WidgetIndex_t index, WidgetId id);

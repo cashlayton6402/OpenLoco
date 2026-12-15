@@ -13,6 +13,7 @@ namespace OpenLoco::App
     public:
         void start(SDL_Window* window, const std::filesystem::path& installation);
         bool tick();
+        void checkpoint();
         void suspend();
         void resume();
         void stop() noexcept;

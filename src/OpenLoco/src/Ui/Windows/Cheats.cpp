@@ -13,6 +13,7 @@
 #include "Objects/InterfaceSkinObject.h"
 #include "Objects/ObjectManager.h"
 #include "Scenario/Scenario.h"
+#include "Ui.h"
 #include "Ui/Dropdown.h"
 #include "Ui/Widget.h"
 #include "Ui/Widgets/ButtonWidget.h"
@@ -30,6 +31,7 @@
 #include "Ui/WindowManager.h"
 #include "World/CompanyManager.h"
 #include <OpenLoco/Math/Bound.hpp>
+#include <charconv>
 
 using OpenLoco::GameCommands::CheatCommand;
 
@@ -250,6 +252,16 @@ namespace OpenLoco::Ui::Windows::Cheats
         static void prepareDraw(Window& self)
         {
             self.activatedWidgets = (1 << Common::widx::tab_finances);
+            const WidgetId holdYear("hold_year");
+            auto found = std::find_if(self.widgets.begin(), self.widgets.end(), [&](const auto& widget) { return widget.id == holdYear; });
+            if (found == self.widgets.end())
+            {
+                self.widgets.push_back(Widgets::Checkbox(holdYear, { 10, 207 }, { 230, 18 }, WindowColour::secondary, StringIds::touch_hold_year));
+            }
+            self.widgets.back().activated = isYearHeld();
+            self.height = 232;
+            self.widgets[Common::widx::frame].bottom = self.height - 1;
+            self.widgets[Common::widx::panel].bottom = self.height - 1;
 
             // Add cash step label and value
             {
@@ -297,6 +309,17 @@ namespace OpenLoco::Ui::Windows::Cheats
 
         static void onMouseUp(Ui::Window& self, WidgetIndex_t widgetIndex, const WidgetId id)
         {
+            if (Ui::isTouchInputEnabled() && (id == Widx::kCashStepValue || id == Widx::kYearStepValue || id == Widx::kMonthStepValue || id == Widx::kDayStepValue))
+            {
+                TextInput::openTextInput(self, StringIds::touch_enter_number, StringIds::empty, StringIds::empty, widgetIndex, {}, 16);
+                return;
+            }
+            if (id == WidgetId("hold_year"))
+            {
+                setYearHeld(!isYearHeld());
+                self.invalidate();
+                return;
+            }
             switch (id)
             {
                 case Common::Widx::kCloseButton:
@@ -398,6 +421,39 @@ namespace OpenLoco::Ui::Windows::Cheats
             WindowManager::invalidate(WindowType::cheats);
         }
 
+        static void textInput(Window& self, WidgetIndex_t, WidgetId id, const char* text)
+        {
+            if (!text)
+            {
+                return;
+            }
+            int64_t value = 0;
+            const auto end = text + std::strlen(text);
+            auto result = std::from_chars(text, end, value);
+            if (result.ec != std::errc{} || result.ptr != end)
+            {
+                return;
+            }
+            if (id == Widx::kCashStepValue && value >= 0 && value <= INT32_MAX)
+            {
+                _cashIncreaseStep = value;
+            }
+            else if (id == Widx::kYearStepValue && value >= Scenario::kMinYear && value <= 9999)
+            {
+                _date.year = value;
+            }
+            else if (id == Widx::kMonthStepValue && value >= 1 && value <= 12)
+            {
+                _date.month = static_cast<MonthId>(value - 1);
+            }
+            else if (id == Widx::kDayStepValue && value >= 1 && value <= getMonthTotalDay(_date.year, _date.month))
+            {
+                _date.day = value - 1;
+            }
+            _date.day = clampDayToMonth(_date);
+            self.invalidate();
+        }
+
         static void onTick(Window& self)
         {
             self.frameNo += 1;
@@ -414,6 +470,7 @@ namespace OpenLoco::Ui::Windows::Cheats
             .onMouseUp = onMouseUp,
             .onMouseDown = onMouseDown,
             .onTick = onTick,
+            .textInput = textInput,
             .prepareDraw = prepareDraw,
             .draw = draw,
         };

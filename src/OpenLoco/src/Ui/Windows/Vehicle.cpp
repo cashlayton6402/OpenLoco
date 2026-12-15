@@ -754,6 +754,17 @@ namespace OpenLoco::Ui::Windows::Vehicle
         // 0x004B274B
         static void stopStartOpen(Window& self)
         {
+            if (Ui::isMobileUi())
+            {
+                if (const auto* head = Common::getVehicle(self))
+                {
+                    VehicleChangeRunningModeArgs args{};
+                    args.head = EntityId(self.number);
+                    args.mode = head->hasVehicleFlags(Vehicles::VehicleFlags::commandStop) ? VehicleChangeRunningModeArgs::Mode::startVehicle : VehicleChangeRunningModeArgs::Mode::stopVehicle;
+                    GameCommands::doCommand(args, GameCommands::Flags::apply);
+                }
+                return;
+            }
             Dropdown::add(0, StringIds::dropdown_stringid, StringIds::stop);
             Dropdown::add(1, StringIds::dropdown_stringid, StringIds::start);
             Dropdown::add(2, StringIds::dropdown_stringid, StringIds::manual);
@@ -1948,6 +1959,14 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 }
             };
             Vehicles::Vehicle train{ *head };
+            if (Ui::isMobileUi())
+            {
+                const auto* shop = WindowManager::find(WindowType::buildVehicle);
+                if (shop && shop->mobileLinkedVehicle == self.number)
+                {
+                    drawTrainInline(drawingCtx, train, { 72, 112 });
+                }
+            }
 
             // Draw power and weight
             {
@@ -2922,6 +2941,9 @@ namespace OpenLoco::Ui::Windows::Vehicle
 
     namespace Route
     {
+        static std::vector<std::shared_ptr<Vehicles::Order>> _copiedRoutes;
+        static TransportMode _copiedMode;
+
         static Vehicles::OrderRingView getOrderTable(const Vehicles::VehicleHead* const head)
         {
             return { head->orderTableOffset };
@@ -3045,6 +3067,60 @@ namespace OpenLoco::Ui::Windows::Vehicle
             auto* head = Common::getVehicle(self);
             if (head == nullptr)
             {
+                return;
+            }
+            if (id == WidgetId("copy_routes"))
+            {
+                _copiedRoutes.clear();
+                _copiedMode = head->mode;
+                for (auto& order : getOrderTable(head))
+                {
+                    _copiedRoutes.push_back(order.clone());
+                }
+                return;
+            }
+            if (id == WidgetId("paste_routes"))
+            {
+                if (_copiedRoutes.empty() || head->mode != _copiedMode || head->owner != CompanyManager::getControllingId())
+                {
+                    return;
+                }
+                std::vector<std::shared_ptr<Vehicles::Order>> previous;
+                for (auto& order : getOrderTable(head))
+                {
+                    previous.push_back(order.clone());
+                }
+                auto replace = [&](const auto& orders) {
+                    while (head->sizeOfOrderTable > 1)
+                    {
+                        GameCommands::VehicleOrderDeleteArgs del{};
+                        del.head = head->id;
+                        del.orderOffset = 0;
+                        if (GameCommands::doCommand(del, GameCommands::Flags::apply) == GameCommands::kFailure)
+                        {
+                            return false;
+                        }
+                    }
+                    for (const auto& order : orders)
+                    {
+                        GameCommands::VehicleOrderInsertArgs add{};
+                        add.head = head->id;
+                        add.orderOffset = head->sizeOfOrderTable - 1;
+                        add.rawOrder = order->getRaw();
+                        if (GameCommands::doCommand(add, GameCommands::Flags::apply) == GameCommands::kFailure)
+                        {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+                if (!replace(_copiedRoutes))
+                {
+                    replace(previous);
+                }
+                self.orderTableIndex = -1;
+                self.initScrollWidgets();
+                self.invalidate();
                 return;
             }
             switch (id)
@@ -3947,7 +4023,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 auto loc = Point(3, self.height - 13);
                 if (Ui::isMobileUi())
                 {
-                    MobileTheme::text(drawingCtx, { 72, self.height - 42 }, self.width - 148, StringIds::route_click_on_waypoint);
+                    // Bottom row is reserved for the explicit Copy/Paste route actions.
                 }
                 else
                 {
@@ -5339,4 +5415,9 @@ namespace OpenLoco::Ui::Windows::Vehicle
         }
         return false;
     }
+    void clearCopiedRoutes()
+    {
+        Route::_copiedRoutes.clear();
+    }
+
 }

@@ -753,6 +753,7 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
                 put(widx::secondaryTab1 + i, x, 82, 46, 44);
                 x += 48;
             }
+            self.widgets[widx::scrollviewFrame].hidden = true;
             const int searchY = showSecondaryTabs ? 132 : 84;
             put(widx::textInput, 8, searchY, self.width / 2 - 64, 44);
             put(widx::clearButton, self.width / 2 - 50, searchY, 44, 44);
@@ -1276,7 +1277,7 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
                 auto point = Point(x, y);
                 if (Ui::isTouchInputEnabled())
                 {
-                    const auto ink = Colours::getShade(Colour::black, 7);
+                    const auto ink = Colours::getShade(Colour::white, 9);
                     for (int i = 0; i < 6; ++i)
                     {
                         drawingCtx.fillRect(6 + i, y + 16 + i, 8 + i, y + 18 + i, ink, Gfx::RectFlags::none);

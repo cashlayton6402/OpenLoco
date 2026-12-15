@@ -960,7 +960,12 @@ namespace OpenLoco::Ui::WindowManager
                 for (size_t i = 0; i < _windows.size();)
                 {
                     auto& w = _windows[i];
-                    if (isMobilePage(w) && (w.type != type || w.number != number))
+                    const auto* shop = find(WindowType::buildVehicle);
+                    const auto* vehicle = find(WindowType::vehicle);
+                    const bool assemblyPair = shop && vehicle && shop->mobileLinkedVehicle == vehicle->number
+                        && (type == WindowType::buildVehicle || (type == WindowType::vehicle && number == vehicle->number))
+                        && (&w == shop || &w == vehicle);
+                    if (isMobilePage(w) && !assemblyPair && (w.type != type || w.number != number))
                     {
                         close(&w);
                         i = 0;

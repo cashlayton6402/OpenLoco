@@ -136,14 +136,14 @@ namespace OpenLoco::Ui
             return;
         }
         auto* viewport = main->viewports[0];
-        const auto screen = viewport->viewportToWindow(World::gameToScreen(pos, WindowManager::getCurrentRotation()));
-        if (screen.x < 168 || screen.x > width() - 100 || screen.y < 160 || screen.y > height() - 260)
-        {
-            main->viewportCentreOnTile(pos);
-            main->flags &= ~WindowFlags::scrollingToLocation;
-            main->viewportsUpdatePosition();
-            Gfx::invalidateScreen();
-        }
+        const auto target = World::gameToScreen(pos, WindowManager::getCurrentRotation());
+        // Follow each section through the viewport's existing eased scrolling.
+        // Leave the build cursor above the controls, rather than under them.
+        const int focusX = (168 + width() - 100) / 2;
+        const int focusY = (100 + height() - 260) / 2;
+        main->viewportConfigurations[0].savedViewX = target.x - viewport->zoom.applyTo(focusX - viewport->x) * viewport->smoothScale;
+        main->viewportConfigurations[0].savedViewY = target.y - viewport->zoom.applyTo(focusY - viewport->y) * viewport->smoothScale;
+        main->flags |= WindowFlags::scrollingToLocation;
     }
     void focusTouchKeyboard(WindowType type, uint16_t number, int16_t widgetIndex)
     {
@@ -666,6 +666,12 @@ namespace OpenLoco::Ui
 
     void render()
     {
+#if defined(OPENLOCO_PLATFORM_IOS)
+        if (Platform::isUiSuspended())
+        {
+            return;
+        }
+#endif
         if (_window == nullptr)
         {
             return;
@@ -1022,6 +1028,14 @@ namespace OpenLoco::Ui
             // point. Keep the chosen map area until touch input selects again.
             if (isMobileUi() && hasTouchBuildPreview() && toolWindow->type == WindowType::terraform && toolWindow->currentTab <= 2)
             {
+                return;
+            }
+            if (isMobileUi() && hasTouchBuildPreview() && toolWindow->type == WindowType::construction)
+            {
+                // Mobile previews are anchored to a map tile, not an invisible
+                // hovering mouse. Gestures, option changes and Build explicitly
+                // revalidate them; idle frames must not repeat map hit-testing
+                // and catchment work over the selected station.
                 return;
             }
             // TODO: Use widget ids properly for tools.

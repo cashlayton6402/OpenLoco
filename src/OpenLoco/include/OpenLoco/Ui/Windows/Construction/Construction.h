@@ -332,6 +332,7 @@ namespace OpenLoco::Ui::Windows::Construction
 
     namespace Signal
     {
+        void removeAtPreview();
         enum widx
         {
             signal = 8,

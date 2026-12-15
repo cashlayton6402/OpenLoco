@@ -7,7 +7,11 @@
 #include <OpenLoco/Game.h>
 #include <OpenLoco/GameCommands/GameCommands.h>
 #include <OpenLoco/GameCommands/Vehicles/CloneVehicle.h>
+#include <OpenLoco/GameCommands/Vehicles/VehicleOrderDelete.h>
+#include <OpenLoco/GameCommands/Vehicles/VehicleOrderInsert.h>
 #include <OpenLoco/GameCommands/Vehicles/VehicleSell.h>
+#include <OpenLoco/GameState.h>
+#include <OpenLoco/GameStateFlags.h>
 #include <OpenLoco/Graphics/Gfx.h>
 #include <OpenLoco/Graphics/ImageIds.h>
 #include <OpenLoco/Graphics/RenderTarget.h>
@@ -17,6 +21,7 @@
 #include <OpenLoco/Input.h>
 #include <OpenLoco/Localisation/Formatting.h>
 #include <OpenLoco/Map/MapSelection.h>
+#include <OpenLoco/Map/SignalElement.h>
 #include <OpenLoco/Map/StationElement.h>
 #include <OpenLoco/Map/SurfaceElement.h>
 #include <OpenLoco/Map/TileManager.h>
@@ -26,6 +31,7 @@
 #include <OpenLoco/Objects/RoadObject.h>
 #include <OpenLoco/Objects/TrackObject.h>
 #include <OpenLoco/Objects/VehicleObject.h>
+#include <OpenLoco/S5/S5.h>
 #include <OpenLoco/Scenario/Scenario.h>
 #include <OpenLoco/Scenario/ScenarioManager.h>
 #include <OpenLoco/Scenario/ScenarioOptions.h>
@@ -37,12 +43,16 @@
 #include <OpenLoco/Ui/ViewportInteraction.h>
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Ui/Windows/Construction/Construction.h>
+#include <OpenLoco/Vehicles/OrderManager.h>
+#include <OpenLoco/Vehicles/Orders.h>
 #include <OpenLoco/Vehicles/Vehicle.h>
 #include <OpenLoco/Vehicles/VehicleHead.h>
 #include <OpenLoco/Vehicles/VehicleManager.h>
 #include <OpenLoco/Viewport.hpp>
 #include <OpenLoco/World/Company.h>
 #include <OpenLoco/World/CompanyManager.h>
+#include <OpenLoco/World/IndustryManager.h>
+#include <OpenLoco/World/StationManager.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -349,9 +359,36 @@ namespace
             {
                 const auto created = GameCommands::getLegacyReturnState().lastCreatedVehicleId;
                 check(created != trainId && EntityManager::get<Vehicles::VehicleHead>(created) != nullptr, "Confirmed clone creates a separate playable vehicle");
+                auto* sourceHead = EntityManager::get<Vehicles::VehicleHead>(trainId);
+                const auto originalOrders = sourceHead->sizeOfOrderTable;
+                Vehicles::OrderRouteWaypoint waypoint(World::TilePos2{ 40, 40 }, 0, 0, 0);
+                GameCommands::VehicleOrderInsertArgs order{};
+                order.head = trainId;
+                order.orderOffset = sourceHead->sizeOfOrderTable - 1;
+                order.rawOrder = waypoint.getRaw();
+                check(GameCommands::doCommand(order, GameCommands::Flags::apply) != GameCommands::kFailure, "Create native route-copy fixture");
+                WindowManager::closeAllFloatingWindows();
+                Windows::Vehicle::Details::open(sourceHead);
+                ticks(engine);
+                tap(engine, touch, WindowType::vehicle, WidgetId("tabRoute"));
+                tap(engine, touch, WindowType::vehicle, WidgetId("copy_routes"));
+                WindowManager::closeAllFloatingWindows();
+                Windows::Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(created));
+                ticks(engine);
+                tap(engine, touch, WindowType::vehicle, WidgetId("tabRoute"));
+                tap(engine, touch, WindowType::vehicle, WidgetId("paste_routes"));
+                check(EntityManager::get<Vehicles::VehicleHead>(created)->sizeOfOrderTable == sourceHead->sizeOfOrderTable, "Paste copies the complete route list to another vehicle");
+                screenshot(user / "routes-copied.png");
+                GameCommands::VehicleOrderDeleteArgs restoreOrders{};
+                restoreOrders.head = trainId;
+                restoreOrders.orderOffset = originalOrders - 1;
+                check(GameCommands::doCommand(restoreOrders, GameCommands::Flags::apply) != GameCommands::kFailure, "Restore source route fixture");
+                WindowManager::closeAllFloatingWindows();
                 GameCommands::VehicleSellArgs cleanup{};
                 cleanup.car = created;
                 check(GameCommands::doCommand(cleanup, GameCommands::Flags::apply) != GameCommands::kFailure, "Sell clone fixture so later construction checks retain their budget");
+                Windows::Vehicle::Details::open(sourceHead);
+                ticks(engine);
             }
         }
         std::cout << "PASS clone cost preview, cancel and exact quoted purchase price\n";
@@ -475,6 +512,7 @@ namespace
         const auto before = transportCount();
         const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
         Ios::TouchPoint preview{};
+        std::optional<World::Pos3> placedBed;
         int validPreviews = 0;
         for (int y = 280; y < 700 && validPreviews < 2; y += 70)
         {
@@ -516,10 +554,25 @@ namespace
         if (Ui::isMobileUi())
         {
             check(transportCount() == before, "Repeated Mobile map taps never build");
+            for (const auto* id : { "rotate_90", "mobile_rotate_back" })
+            {
+                const auto point = widgetPoint(WindowType::construction, WidgetId(id));
+                check(WindowManager::findAt(point.x, point.y)->type == WindowType::construction, "Rotation controls do not overlap the Build or Remove buttons");
+            }
+            const auto rotation = Construction::getConstructionState().constructionRotation;
+            tap(engine, touch, WindowType::construction, WidgetId("rotate_90"));
+            check(Construction::Common::hasGhostVisibilityFlag(Construction::GhostVisibilityFlags::track), "Initial track rotation retains its anchored hologram");
+            const auto rightRotation = Construction::getConstructionState().constructionRotation;
+            tap(engine, touch, WindowType::construction, WidgetId("mobile_rotate_back"));
+            std::cout << "CHECK rotation road=" << road << " before=" << int(rotation) << " right=" << int(rightRotation) << " back=" << int(Construction::getConstructionState().constructionRotation) << " hover=" << Construction::getConstructionState().constructionHover << "\n";
+            check(Construction::getConstructionState().constructionRotation == rotation, "Track rotation works in both directions");
+            check(Construction::Common::hasGhostVisibilityFlag(Construction::GhostVisibilityFlags::track) && transportCount() == before, "Counterclockwise rotation keeps preview and never buys track");
+
             if (!evidence.empty())
             {
                 screenshot(evidence / (road ? "mobile-road-preview.png" : "mobile-track-preview.png"));
             }
+            placedBed = Construction::getConstructionState().ghostTrackPos + World::Pos3{ 16, 16, 0 };
             tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
             ticks(engine);
         }
@@ -527,6 +580,12 @@ namespace
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Confirmed placement pays actual construction cost");
         if (Ui::isMobileUi())
         {
+            if (road && placedBed)
+            {
+                ticks(engine, 24);
+                const auto point = WindowManager::getMainWindow()->viewports[0]->viewportToWindow(World::gameToScreen(*placedBed, WindowManager::getCurrentRotation()));
+                preview = { static_cast<float>(point.x), static_cast<float>(point.y) };
+            }
             std::vector<World::Pos3> stationRail;
             if (!road)
             {
@@ -592,8 +651,11 @@ namespace
                         }
                     }
                     check(fresh, "Fresh rail preview for signals");
+                    const auto signalBed = Construction::getConstructionState().ghostTrackPos + World::Pos3{ 16, 16, 0 };
                     tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
-                    ticks(engine);
+                    ticks(engine, 24);
+                    const auto screen = WindowManager::getMainWindow()->viewports[0]->viewportToWindow(World::gameToScreen(signalBed, WindowManager::getCurrentRotation()));
+                    preview = { static_cast<float>(screen.x), static_cast<float>(screen.y) };
                 }
                 tap(engine, touch, WindowType::construction, WidgetId(signal ? "tab_signal" : "tab_station"));
                 const auto startCash = CompanyManager::getPlayerCompany()->cash.asInt64();
@@ -688,6 +750,27 @@ namespace
                 tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
                 ticks(engine);
                 check(CompanyManager::getPlayerCompany()->cash.asInt64() < startCash, "Explicit Build places station/signal and pays cost");
+                if (signal)
+                {
+                    const auto railCount = transportCount();
+                    const auto signalPos = Construction::getConstructionState().signalGhostPos;
+                    auto countSignals = [&] {
+                        int count = 0;
+                        for (const auto& entry : World::TileManager::get(World::Pos2{ signalPos.x, signalPos.y }))
+                        {
+                            count += entry.type() == World::ElementType::signal && !entry.isGhost();
+                        }
+                        return count;
+                    };
+                    check(countSignals() > 0, "Built signal exists on the selected track");
+                    queueTap(touch, chosen);
+                    ticks(engine);
+                    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+                    check(transportCount() == railCount, "Signal removal preserves the rail track");
+                    check(countSignals() == 0, "Minus removes the existing rail signals");
+                    screenshot(evidence / "mobile-signal-removed.png");
+                }
+
                 if (!road && !signal)
                 {
                     const auto countStations = []() {
@@ -1150,7 +1233,10 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
         ticks(engine);
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Dedicated Buy purchases the selected vehicle");
-        check(WindowManager::find(WindowType::buildVehicle) && !WindowManager::find(WindowType::vehicle), "Purchase stays in the shop without an overlapping details window");
+        check(WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::vehicle), "Purchase shows live consist details alongside the shop");
+        auto* liveDetails = WindowManager::find(WindowType::vehicle);
+        auto* shop = WindowManager::find(WindowType::buildVehicle);
+        check(shop->y + shop->height <= liveDetails->y, "Live consist details are docked below purchase screen");
         const auto engineCash = CompanyManager::getPlayerCompany()->cash.asInt64();
         const auto trainId = GameCommands::getLegacyReturnState().lastCreatedVehicleId;
         build = WindowManager::find(WindowType::buildVehicle);
@@ -1170,7 +1256,7 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         {
             const auto before = CompanyManager::getPlayerCompany()->cash.asInt64();
             tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
-            check(WindowManager::find(WindowType::buildVehicle) && !WindowManager::find(WindowType::vehicle), "Each carriage purchase keeps the shop open");
+            check(WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::vehicle), "Each carriage purchase keeps the shop and live consist open");
             check(CompanyManager::getPlayerCompany()->cash.asInt64() < before, "Each carriage purchase pays once");
         }
         auto consist = Vehicles::Vehicle(trainId);
@@ -1193,10 +1279,44 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
             }
             screenshot(user / (std::string("vehicle-") + tab + ".png"));
         }
+        WindowManager::closeAllFloatingWindows();
+        Windows::Cheats::open();
+        for (const char* tab : { "tab_finances", "tab_companies", "tab_vehicles", "tab_towns" })
+        {
+            tap(engine, touch, WindowType::cheats, WidgetId(tab));
+            auto* cheatWindow = WindowManager::find(WindowType::cheats);
+            check(cheatWindow->touchRenderScale > 1.5f && cheatWindow->height <= Ui::height() - 100, "Every cheat tab has enlarged controls and text");
+            screenshot(user / (std::string("cheats-") + tab + ".png"));
+        }
+        tap(engine, touch, WindowType::cheats, WidgetId("tab_finances"));
+        tap(engine, touch, WindowType::cheats, WidgetId("cash_step_value"));
+        check(WindowManager::find(WindowType::textInput) && SDL_TextInputActive(window), "Financial cheat accepts software-keyboard text");
+        SDL_Event amount{};
+        amount.type = SDL_EVENT_TEXT_INPUT;
+        amount.text.text = "2500";
+        Input::processEvent(amount);
+        ticks(engine);
+        tap(engine, touch, WindowType::textInput, WidgetId("ok"));
+        check(!WindowManager::find(WindowType::textInput), "Financial cheat commits typed amount");
+        tap(engine, touch, WindowType::cheats, WidgetId("hold_year"));
+        check(isYearHeld(), "Hold-year checkbox works through touch");
+        tap(engine, touch, WindowType::cheats, WidgetId("hold_year"));
+        tap(engine, touch, WindowType::cheats, WidgetId("close_button"));
+        Windows::Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(trainId));
+        ticks(engine);
         tap(engine, touch, WindowType::vehicle, WidgetId("tabDetails"));
         cloneChecks(engine, touch, trainId, user);
 
         WindowManager::closeAllFloatingWindows();
+        for (auto& industry : IndustryManager::industries())
+        {
+            Windows::Industry::open(industry.id());
+            ticks(engine);
+            check(WindowManager::find(WindowType::industry)->touchRenderScale > 1.5f, "Industry information is enlarged");
+            screenshot(user / "industry-enlarged.png");
+            WindowManager::closeAllFloatingWindows();
+            break;
+        }
         Windows::VehicleList::open(CompanyManager::getControllingId(), VehicleType::train);
         ticks(engine);
         screenshot(user / "mobile-owned-vehicles.png");
@@ -1228,6 +1348,24 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         WindowManager::closeAllFloatingWindows();
         construction(engine, touch, false, user);
         construction(engine, touch, true, user);
+        WindowManager::closeAllFloatingWindows();
+        bool inspectedStation = false;
+        for (auto& station : StationManager::stations())
+        {
+            Windows::Station::open(station.id());
+            ticks(engine);
+            check(WindowManager::find(WindowType::station)->touchRenderScale > 1.5f, "Station information is enlarged");
+            screenshot(user / "station-enlarged.png");
+            for (const auto* tab : { "tab_cargo", "tab_cargo_ratings" })
+            {
+                tap(engine, touch, WindowType::station, WidgetId(tab));
+                screenshot(user / (std::string("station-") + tab + ".png"));
+            }
+            tap(engine, touch, WindowType::station, WidgetId("close_button"));
+            inspectedStation = true;
+            break;
+        }
+        check(inspectedStation, "Inspect an actually built station through its enlarged tabs");
         std::cout << "PASS Mobile settings, persisted profile, select/stats/Buy, track/road/station/signal previews and explicit Build\n";
         Windows::Construction::openWithFlags(0);
         ticks(engine);
@@ -1250,6 +1388,33 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         check(WindowManager::find(WindowType::topToolbar)->height == 28, "Classic toolbar geometry restored");
         screenshot(user / "classic-restored.png");
         SceneManager::unsetPauseFlag(PauseFlags::player);
+        const auto originalFlags = getGameState().flags;
+        const auto originalDay = getCurrentDay();
+        const auto originalDate = getCurrentDate();
+        const auto originalProgress = getDayProgression();
+        const auto originalCalendarYear = getGameState().currentYear;
+        setYearHeld(true);
+        const auto heldYear = getCurrentYear();
+        setDayProgression(65535);
+        ticks(engine, 4);
+        check(getCurrentDay() == originalDay + 1 && getCurrentYear() == heldYear, "Hold year keeps daily simulation and cargo clock running");
+        getGameState().currentYear += 2;
+        check(getCurrentYear() == heldYear, "Hold year stops technology year progression");
+        setYearHeld(false);
+        check(getCurrentYear() == heldYear, "Releasing hold resumes from chosen era without a jump");
+        getGameState().currentYear++;
+        check(getCurrentYear() == heldYear + 1, "Year advances normally after release");
+        getGameState().flags = originalFlags;
+        setCurrentDay(originalDay);
+        setDate(originalDate);
+        getGameState().currentYear = originalCalendarYear;
+        setDayProgression(originalProgress);
+        std::cout << "PASS held era, economic/cargo time and release without date jump\n";
+        engine.suspend();
+        engine.resume();
+        check(engine.running() && SceneManager::getCurrentScene() == SceneManager::SceneId::gameplay, "Suspending and resuming keeps the same gameplay session");
+        engine.checkpoint();
+        check(S5::readSaveDetails(user / "Recovery" / "session.sv5") != nullptr, "Gameplay recovery checkpoint can be read back");
     }
     catch (...)
     {
@@ -1382,6 +1547,10 @@ void runEditorTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wind
         SceneManager::unsetPauseFlag(PauseFlags::player);
     }
     std::cout << "PASS editor numeric keyboard, valid and invalid year, cancel and terrain integrity\n";
+    const auto stepBeforeCheckpoint = EditorController::getCurrentStep();
+    engine.checkpoint();
+    const auto recoveredOptions = S5::readScenarioOptions(user / "Recovery" / "session.sv5");
+    check(recoveredOptions && recoveredOptions->editorStep == stepBeforeCheckpoint, "Recovery checkpoint retains editor options and editing step");
     // Saving uses a long writable path, representative of the app's iOS container.
     auto& options = Scenario::getOptions();
     std::snprintf(options.scenarioName, sizeof(options.scenarioName), "%s", "Touch editor save");
@@ -1393,6 +1562,50 @@ void runEditorTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wind
     Input::setTouchInputHook(ModalFeed::pump, &saveFeed);
     EditorController::goToNextStep();
     check(EditorController::getCurrentStep() == EditorController::Step::scenarioOptions, "Reach scenario options");
+    for (const char* tab : { "tab_challenge", "tab_companies", "tab_finances", "tab_scenario" })
+    {
+        tap(engine, touch, WindowType::scenarioOptions, WidgetId(tab));
+        auto* optionsWindow = WindowManager::find(WindowType::scenarioOptions);
+        check(optionsWindow->y + optionsWindow->height < Ui::height() - 60, "Scenario options stay above step navigation");
+        check(optionsWindow->touchRenderScale == 1.0f, "Scenario options use individually arranged touch controls");
+        for (const auto& control : optionsWindow->widgets)
+        {
+            if (control.hidden)
+            {
+                continue;
+            }
+            if (control.type == WidgetType::button || control.type == WidgetType::textbox || control.type == WidgetType::combobox || control.type == WidgetType::checkbox || control.type == WidgetType::tab)
+            {
+                check(control.height() >= 44 && control.width() >= 44, "Every scenario option has a full-size touch target");
+            }
+        }
+        if (std::string_view(tab) == "tab_companies")
+        {
+            const auto forbidden = getGameState().forbiddenVehiclesPlayers;
+            tap(engine, touch, WindowType::scenarioOptions, WidgetId("player_forbid_trains"));
+            check(getGameState().forbiddenVehiclesPlayers != forbidden, "Touch checkbox changes the selected vehicle permission");
+            tap(engine, touch, WindowType::scenarioOptions, WidgetId("player_forbid_trains"));
+            check(getGameState().forbiddenVehiclesPlayers == forbidden, "Touch checkbox restores the selected permission");
+            const auto intelligence = getGameState().preferredAIIntelligence;
+            tap(engine, touch, WindowType::scenarioOptions, WidgetId("preferred_intelligence_btn"));
+            check(WindowManager::find(WindowType::dropdown) != nullptr, "Touch company preference opens dropdown");
+            queueTap(touch, row(1));
+            ticks(engine);
+            check(getGameState().preferredAIIntelligence == 1, "Touch company preference accepts a choice");
+            getGameState().preferredAIIntelligence = intelligence;
+        }
+        if (std::string_view(tab) == "tab_finances")
+        {
+            const auto interest = getGameState().loanInterestRate;
+            tap(engine, touch, WindowType::scenarioOptions, WidgetId("loan_interest_rate"));
+            check(WindowManager::find(WindowType::textInput) != nullptr, "Touch loan interest accepts typed input");
+            replaceText("7");
+            tap(engine, touch, WindowType::textInput, WidgetId("ok"));
+            check(getGameState().loanInterestRate == 7, "Typed interest reaches scenario setting");
+            getGameState().loanInterestRate = interest;
+        }
+        screenshot(user / (std::string("options-") + tab + ".png"));
+    }
     EditorController::goToNextStep();
     Input::setTouchInputHook(nullptr, nullptr);
     ticks(engine, 4);
@@ -1412,6 +1625,30 @@ void runObjectTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wind
     tap(engine, touch, WindowType::objectSelection, WidgetId("filterDropdown"));
     queueTap(touch, row(1));
     ticks(engine);
+    auto* objectWindow = WindowManager::find(WindowType::objectSelection);
+    for (int primary = 0; primary < 12; ++primary)
+    {
+        objectWindow->callPrepareDraw();
+        const auto id = WidgetId("primaryTab1");
+        const int index = 4 + primary;
+        if (objectWindow->widgets[index].hidden)
+        {
+            continue;
+        }
+        objectWindow->callOnMouseUp(index, objectWindow->widgets[index].id);
+        objectWindow->callPrepareDraw();
+        for (int secondary = 0; secondary < 8; ++secondary)
+        {
+            const auto& widget = objectWindow->widgets[20 + secondary];
+            if (widget.hidden)
+            {
+                continue;
+            }
+            const auto subId = widget.id;
+            tap(engine, touch, WindowType::objectSelection, subId);
+            check(objectWindow->currentSecondaryTab == secondary, "Asset sub-tab responds to raw touch");
+        }
+    }
     tap(engine, touch, WindowType::objectSelection, WidgetId("primaryTab9"));
     auto* selectionWindow = WindowManager::find(WindowType::objectSelection);
     const auto before = ObjectManager::getCurrentSelectionList().objectFlags;
@@ -1454,6 +1691,12 @@ void runObjectTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wind
     finger(touch, SDL_EVENT_FINGER_UP, { point.x, point.y + 70 });
     ticks(engine);
     check(ObjectManager::getCurrentSelectionList().objectFlags == before, "Scrolling cannot change enabled assets");
+    const auto offsetBefore = selectionWindow->scrollAreas[0].contentOffsetY;
+    finger(touch, SDL_EVENT_FINGER_DOWN, point);
+    finger(touch, SDL_EVENT_FINGER_MOTION, { point.x, point.y - 70 });
+    finger(touch, SDL_EVENT_FINGER_UP, { point.x, point.y - 70 });
+    ticks(engine);
+    check(selectionWindow->scrollAreas[0].contentOffsetY - offsetBefore <= 70, "Asset scrolling follows finger distance without scrollbar amplification");
     screenshot(user / "object-preview-toggle.png");
     tap(engine, touch, WindowType::objectSelection, WidgetId("primaryTab1"));
     touch.detach();

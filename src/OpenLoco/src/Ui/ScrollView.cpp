@@ -126,6 +126,23 @@ namespace OpenLoco::Ui::ScrollView
     // 0x004C8E2E
     // regs.bp: deltaY
     // possible extraction of common functionality in verticalDragFollow, horizontalDragFollow, verticalFollow, horizontalFollow
+    void contentDrag(Window& window, Widget* widget, WidgetIndex_t widgetIndex, size_t scrollIndex, int32_t dx, int32_t dy)
+    {
+        auto& area = window.scrollAreas[scrollIndex];
+        const int width = widget->width() - 2 - (area.hasFlags(ScrollFlags::vscrollbarVisible) ? kScrollbarSize : 0);
+        const int height = widget->height() - 2 - (area.hasFlags(ScrollFlags::hscrollbarVisible) ? kScrollbarSize : 0);
+        if (area.hasFlags(ScrollFlags::hscrollbarVisible))
+        {
+            area.contentOffsetX = std::clamp<int>(area.contentOffsetX + dx, 0, std::max<int>(0, area.contentWidth - width));
+        }
+        if (area.hasFlags(ScrollFlags::vscrollbarVisible))
+        {
+            area.contentOffsetY = std::clamp<int>(area.contentOffsetY + dy, 0, std::max<int>(0, area.contentHeight - height));
+        }
+        updateThumbs(window, widgetIndex);
+        WindowManager::invalidateWidget(window.type, window.number, widgetIndex);
+    }
+
     void verticalDragFollow(Ui::Window& window, Ui::Widget* const widget, const WidgetIndex_t dragWidgetIndex, const size_t dragScrollIndex, const int16_t deltaY)
     {
         ScrollArea& scrollArea = window.scrollAreas[dragScrollIndex];

@@ -23,6 +23,8 @@ namespace OpenLoco::Platform
         _uiSuspended = suspended;
     }
 
+    bool isUiSuspended() { return _uiSuspended; }
+
     void pumpUiEvents()
     {
         @autoreleasepool
@@ -31,6 +33,10 @@ namespace OpenLoco::Platform
             {
                 // SDL pumps both default and UIKit tracking modes, updates its
                 // mouse cache and dispatches immediate lifecycle notifications.
+                // Blocking engine dialogs must give UIKit an actual run-loop
+                // turn too: finger/keyboard delivery otherwise waits for the
+                // callback iteration which the dialog itself is blocking.
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, true);
                 SDL_PumpEvents();
                 if (_eventPump != nullptr)
                 {

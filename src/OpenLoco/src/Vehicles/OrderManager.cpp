@@ -25,6 +25,11 @@
 #include <sfl/static_vector.hpp>
 #include <sstream>
 
+namespace OpenLoco::Ui::Windows::Vehicle
+{
+    void clearCopiedRoutes();
+}
+
 using namespace OpenLoco::Diagnostics;
 
 namespace OpenLoco::Vehicles
@@ -227,6 +232,7 @@ namespace OpenLoco::Vehicles::OrderManager
     // 0x004702EC
     void reset()
     {
+        Ui::Windows::Vehicle::clearCopiedRoutes();
         // No need to zero order table as it will get cleaned up on save
         orderTableLength() = 0;
     }

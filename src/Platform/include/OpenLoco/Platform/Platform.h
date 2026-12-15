@@ -14,6 +14,7 @@ namespace OpenLoco::Platform
     void pumpUiEvents();
     void setUiEventPump(void (*pump)(void*), void* context);
     void setUiSuspended(bool suspended);
+    bool isUiSuspended();
 #endif
     uint32_t getTime();
 

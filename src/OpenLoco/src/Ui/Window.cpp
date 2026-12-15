@@ -1150,7 +1150,22 @@ namespace OpenLoco::Ui
             return;
         }
 
-        eventHandlers->getScrollSize(*this, scrollIndex, scrollWidth, scrollHeight);
+        if (Ui::isTouchInputEnabled() && touchRenderScale != 1.0f && !touchBaseWidgets.empty())
+        {
+            const auto actualWidgets = widgets;
+            const auto actualSize = size();
+            MobileLayout::restoreTouchLayout(*this);
+            eventHandlers->getScrollSize(*this, scrollIndex, scrollWidth, scrollHeight);
+            scrollWidth *= touchRenderScale;
+            scrollHeight *= touchRenderScale;
+            widgets = actualWidgets;
+            width = actualSize.width;
+            height = actualSize.height;
+        }
+        else
+        {
+            eventHandlers->getScrollSize(*this, scrollIndex, scrollWidth, scrollHeight);
+        }
     }
 
     void Window::callScrollMouseDown(int16_t xPos, int16_t yPos, uint8_t scrollIndex)
@@ -1160,7 +1175,7 @@ namespace OpenLoco::Ui
             return;
         }
 
-        this->eventHandlers->scrollMouseDown(*this, xPos, yPos, scrollIndex);
+        this->eventHandlers->scrollMouseDown(*this, xPos / touchRenderScale, yPos / touchRenderScale, scrollIndex);
     }
 
     void Window::callScrollMouseDrag(int16_t xPos, int16_t yPos, uint8_t scrollIndex)
@@ -1170,7 +1185,7 @@ namespace OpenLoco::Ui
             return;
         }
 
-        this->eventHandlers->scrollMouseDrag(*this, xPos, yPos, scrollIndex);
+        this->eventHandlers->scrollMouseDrag(*this, xPos / touchRenderScale, yPos / touchRenderScale, scrollIndex);
     }
 
     void Window::callScrollMouseOver(int16_t xPos, int16_t yPos, uint8_t scrollIndex)
@@ -1180,7 +1195,7 @@ namespace OpenLoco::Ui
             return;
         }
 
-        this->eventHandlers->scrollMouseOver(*this, xPos, yPos, scrollIndex);
+        this->eventHandlers->scrollMouseOver(*this, xPos / touchRenderScale, yPos / touchRenderScale, scrollIndex);
     }
 
     void Window::callTextInput(WidgetIndex_t caller, const WidgetId id, const char* buffer)
@@ -1228,6 +1243,7 @@ namespace OpenLoco::Ui
     {
         const auto oldPosition = position();
         const auto oldSize = size();
+        MobileLayout::restoreTouchLayout(*this);
         if (eventHandlers->prepareDraw != nullptr)
         {
             eventHandlers->prepareDraw(*this);
@@ -1249,6 +1265,10 @@ namespace OpenLoco::Ui
 
     void Window::callDraw(Gfx::DrawingContext& ctx)
     {
+        if (MobileLayout::drawTouchScaled(*this, ctx))
+        {
+            return;
+        }
         if (Ui::isTouchInputEnabled() && type == WindowType::landscapeGeneration)
         {
             // The native frame artwork only fills a short header. Enlarged

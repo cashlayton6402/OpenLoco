@@ -1527,6 +1527,11 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                     break;
                 case widx::mobile_status: CompanyWindow::open(CompanyManager::getControllingId()); break;
                 case widx::mobile_remove:
+                    if (auto* window = WindowManager::find(WindowType::construction); window && window->currentTab == 2)
+                    {
+                        Construction::Signal::removeAtPreview();
+                        break;
+                    }
                     if (auto* window = WindowManager::find(WindowType::construction); window && window->currentTab == 0 && !Input::hasFlag(Input::Flags::toolActive))
                     {
                         Construction::Construction::removeAtCurrentPos(*window);
@@ -1958,7 +1963,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
             {
                 return;
             }
-            MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, image, widget.width() - 6, widget.height() - 6, index == widx::stations_menu || index == widx::port_menu || index == widx::terraform_menu || index == widx::mobile_terrain_land);
+            MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, image, widget.width() - 6, widget.height() - 6, index == widx::cheats_menu || index == widx::stations_menu || index == widx::port_menu || index == widx::terraform_menu || index == widx::mobile_terrain_land);
         };
         for (size_t i = 0; i < self.widgets.size(); ++i)
         {
@@ -2550,6 +2555,10 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                 if (!Ui::hasTouchBuildPreview() && !connectedTrack)
                 {
                     self.disabledWidgets |= 1ULL << widx::mobile_build;
+                }
+                if (construction->currentTab == 2)
+                {
+                    place(widx::mobile_remove, self.width - 236, self.height - 126, 60, 60);
                 }
                 if (construction->currentTab == 0)
                 {

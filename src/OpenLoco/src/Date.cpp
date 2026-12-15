@@ -1,5 +1,6 @@
 #include "Date.h"
 #include "GameState.h"
+#include "GameStateFlags.h"
 
 #include <limits>
 #include <utility>
@@ -35,12 +36,39 @@ namespace OpenLoco
 
     uint16_t getCurrentYear()
     {
-        return getGameState().currentYear;
+        const auto flags = getGameState().flags;
+        return isYearHeld() ? enumValue(flags) >> 16 : getGameState().currentYear - (enumValue(flags) >> 16);
+    }
+
+    bool isYearHeld()
+    {
+        return (getGameState().flags & GameStateFlags::holdYear) != GameStateFlags::none;
+    }
+
+    void setYearHeld(bool held)
+    {
+        const auto year = getCurrentYear();
+        auto& flags = getGameState().flags;
+        flags &= ~(GameStateFlags::holdYear | GameStateFlags::heldYearMask);
+        if (held)
+        {
+            flags |= GameStateFlags::holdYear | static_cast<GameStateFlags>(uint32_t(year) << 16);
+        }
+        else
+        {
+            flags |= static_cast<GameStateFlags>(uint32_t(getGameState().currentYear - year) << 16);
+        }
     }
 
     void setCurrentYear(const int16_t year)
     {
         getGameState().currentYear = year;
+        auto& flags = getGameState().flags;
+        flags &= ~GameStateFlags::heldYearMask;
+        if (isYearHeld())
+        {
+            flags |= static_cast<GameStateFlags>(uint32_t(uint16_t(year)) << 16);
+        }
     }
 
     int8_t getCurrentDayOfMonth()

@@ -71,7 +71,7 @@ namespace OpenLoco::Ui::Windows::TextInput
 
     bool tryOpenStepperInput(Window& caller, WidgetIndex_t index)
     {
-        const bool editableSettings = caller.type == WindowType::landscapeGeneration || caller.type == WindowType::scenarioOptions || caller.type == WindowType::construction || caller.type == WindowType::terraform;
+        const bool editableSettings = caller.type == WindowType::landscapeGeneration || caller.type == WindowType::scenarioOptions || caller.type == WindowType::construction || caller.type == WindowType::terraform || caller.type == WindowType::cheats;
         if (!editableSettings || !Ui::isTouchInputEnabled() || index < 0 || static_cast<size_t>(index + 2) >= caller.widgets.size())
         {
             return false;
@@ -81,6 +81,11 @@ namespace OpenLoco::Ui::Windows::TextInput
             || caller.widgets[index + 2].text != StringIds::stepper_plus)
         {
             return false;
+        }
+        if (caller.type == WindowType::cheats)
+        {
+            caller.callOnMouseUp(index, caller.widgets[index].id);
+            return true;
         }
         const auto value = stepperValue(caller, index);
         if (!value)
@@ -103,6 +108,12 @@ namespace OpenLoco::Ui::Windows::TextInput
         const bool editor = caller.type == WindowType::landscapeGeneration || caller.type == WindowType::scenarioOptions;
         const auto options = editor ? std::make_optional(Scenario::getOptions()) : std::nullopt;
         const auto seaLevel = getGameState().seaLevel;
+        const auto startingLoan = getGameState().startingLoanSize;
+        const auto maxLoan = getGameState().maxLoanSize;
+        const auto interest = getGameState().loanInterestRate;
+        const auto companies = getGameState().maxCompetingCompanies;
+        const auto delay = getGameState().competitorStartDelay;
+        const auto objective = getGameState().scenarioObjective;
         auto apply = [&](int64_t goal) {
             for (int i = 0; i < 4096; ++i)
             {
@@ -129,6 +140,12 @@ namespace OpenLoco::Ui::Windows::TextInput
         {
             Scenario::getOptions() = *options;
             getGameState().seaLevel = seaLevel;
+            getGameState().startingLoanSize = startingLoan;
+            getGameState().maxLoanSize = maxLoan;
+            getGameState().loanInterestRate = interest;
+            getGameState().maxCompetingCompanies = companies;
+            getGameState().competitorStartDelay = delay;
+            getGameState().scenarioObjective = objective;
             caller.invalidate();
         }
         else

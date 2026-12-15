@@ -55,6 +55,10 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
     // eax: {return}
     bool open(StringId captionId, StringId descriptionId, FormatArguments& descriptionArgs, StringId okButtonStringId)
     {
+        if (Ui::isTouchInputEnabled())
+        {
+            Input::resetFocus();
+        }
         auto window = WindowManager::createWindowCentred(
             WindowType::confirmationPrompt,
             { 280, 92 },
@@ -79,6 +83,8 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
         window->flags |= Ui::WindowFlags::transparent;
 
         _result = false;
+        Input::state(Input::State::normal);
+        Input::resetFlag(Input::Flags::widgetPressed);
         window->callPrepareDraw();
         window->invalidate();
 

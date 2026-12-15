@@ -167,6 +167,8 @@ namespace OpenLoco::Ui
         static constexpr size_t kMaxScrollAreas = 2;
 
         sfl::small_vector<Widget, 16> widgets;
+        WindowNumber_t mobileLinkedVehicle = 0xFFFF;
+        float touchRenderScale = 1.0f;
         std::vector<Widget> touchBaseWidgets;
         Ui::Size touchBaseSize{};
         const WindowEventList* eventHandlers;
@@ -248,6 +250,7 @@ namespace OpenLoco::Ui
         void setWidgets(std::span<const Widget> newWidgets)
         {
             touchBaseWidgets.clear();
+            touchRenderScale = 1.0f;
             widgets.clear();
             widgets.insert(widgets.end(), newWidgets.begin(), newWidgets.end());
 

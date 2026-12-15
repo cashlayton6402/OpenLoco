@@ -2596,3 +2596,6 @@ strings:
   2545: "Filters"
   2546: "Toggle selected asset"
   2547: "Clone this vehicle for {CURRENCY32}?"
+  2548: "Hold the year (days and months still run)"
+  2549: "Copy routes"
+  2550: "Paste routes"

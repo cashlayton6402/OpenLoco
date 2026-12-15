@@ -45,6 +45,8 @@ namespace OpenLoco
     void setCurrentDay(const uint32_t day);
     MonthId getCurrentMonth();
     uint16_t getCurrentYear();
+    bool isYearHeld();
+    void setYearHeld(bool held);
     void setCurrentYear(const int16_t year);
 
     Date getCurrentDate();

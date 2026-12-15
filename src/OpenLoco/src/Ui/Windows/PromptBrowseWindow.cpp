@@ -176,6 +176,11 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
             window->setColour(WindowColour::primary, Colour::black);
             window->setColour(WindowColour::secondary, Colour::mutedSeaGreen);
 
+            window->callPrepareDraw();
+            window->initScrollWidgets();
+            _targetPath.reset();
+            Input::state(Input::State::normal);
+            Input::resetFlag(Input::Flags::widgetPressed);
             // Initialise and focus the filename textbox as needed
             if (type == browse_type::save)
             {
@@ -306,6 +311,12 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         {
             self.invalidate();
 
+            if (Ui::isTouchInputEnabled() && _type == browse_type::save)
+            {
+                inputSession = Ui::TextInput::InputSession(Localisation::convertUnicodeToLoco(entry.stem().u8string()), 200);
+                Input::setFocus(self.type, self.number, widx::text_filename);
+                return;
+            }
             // Continue processing for load/save.
             processFileForLoadSave(self, entry);
         }
@@ -802,6 +813,39 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
             }
         }
 
+        if (Ui::isTouchInputEnabled() && _fileType == BrowseFileType::landscape && _type == browse_type::save)
+        {
+            auto addScenarios = [&](const fs::path& folder, bool recursive) {
+                std::error_code ec;
+                if (!fs::is_directory(folder, ec))
+                {
+                    return;
+                }
+                auto add = [&](const auto& file) {
+                    if (file.is_regular_file(ec) && S5::matchesFilter(file.path(), _filter)
+                        && std::find(_files.begin(), _files.end(), file.path()) == _files.end())
+                    {
+                        _files.push_back(file.path());
+                    }
+                };
+                if (recursive)
+                {
+                    for (const auto& file : fs::recursive_directory_iterator(folder, fs::directory_options::skip_permission_denied, ec))
+                    {
+                        add(file);
+                    }
+                }
+                else
+                {
+                    for (const auto& file : fs::directory_iterator(folder, fs::directory_options::skip_permission_denied, ec))
+                    {
+                        add(file);
+                    }
+                }
+            };
+            addScenarios(Environment::getPathNoWarning(Environment::PathId::scenarios), false);
+            addScenarios(Platform::getUserDirectory() / "Mods", true);
+        }
         std::sort(_files.begin(), _files.end(), [](const fs::path& a, const fs::path& b) -> bool {
             if (!fs::is_directory(a) && fs::is_directory(b))
             {
@@ -1039,8 +1083,7 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         }
 
         // Create full path to target file.
-        auto path = _currentDirectory / entry.stem();
-        path += getExtensionFromFileType(_fileType);
+        auto path = entry;
 
         // Load save game or scenario info.
         switch (_fileType)

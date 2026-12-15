@@ -54,6 +54,7 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
     }
 
     WindowEventList events;
+    static std::optional<GameCommands::SignalsPlacementAutoArgs> _touchSignalTarget;
 
     // 0x0049E64E
     static void onMouseUp(Window& self, WidgetIndex_t widgetIndex, [[maybe_unused]] const WidgetId id)
@@ -291,6 +292,7 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
         auto placementArgs = getSignalPlacementArgsFromCursor(x, y, isBothDirections);
         if (!placementArgs || (placementArgs->trackObjType != cState.trackType))
         {
+            _touchSignalTarget.reset();
             removeConstructionGhosts();
             if (cState.signalCost != GameCommands::kFailure)
             {
@@ -300,6 +302,7 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
             return;
         }
 
+        _touchSignalTarget = placementArgs;
         if (Common::hasGhostVisibilityFlag(GhostVisibilityFlags::signal))
         {
             if (cState.signalGhostPos == placementArgs->pos
@@ -358,6 +361,25 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
         }
 
         Audio::playSound(Audio::SoundId::construct, Audio::ChannelId::effects, GameCommands::getPosition());
+    }
+
+    void removeAtPreview()
+    {
+        if (!_touchSignalTarget)
+        {
+            return;
+        }
+        const auto target = *_touchSignalTarget;
+        GameCommands::SignalsRemovalAutoArgs args;
+        args.pos = target.pos;
+        args.rotation = target.rotation;
+        args.trackId = target.trackId;
+        args.index = target.index;
+        args.flags = 0xC000;
+        args.trackObjType = target.trackObjType;
+        args.step = 0;
+        removeConstructionGhosts();
+        GameCommands::doCommand(args, GameCommands::Flags::apply);
     }
 
     // 0x0049E499

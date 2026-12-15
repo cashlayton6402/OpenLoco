@@ -164,6 +164,8 @@ namespace OpenLoco
     };
 
     void setCatchmentDisplay(const Station* station, const CatchmentFlags flags);
+    void invalidateCatchmentDisplay();
+    void drawTouchCatchment(Gfx::DrawingContext& ctx, ZoomLevel zoom);
     bool isWithinCatchmentDisplay(const World::Pos2 pos);
     struct PotentialCargo
     {

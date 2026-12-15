@@ -9,6 +9,7 @@
 #include "Localisation/StringIds.h"
 #include "Map/BuildingElement.h"
 #include "Map/IndustryElement.h"
+#include "Map/MapSelection.h"
 #include "Map/RoadElement.h"
 #include "Map/StationElement.h"
 #include "Map/SurfaceElement.h"
@@ -27,6 +28,7 @@
 #include "Objects/TrackObject.h"
 #include "Objects/TrainStationObject.h"
 #include "Random.h"
+#include "Ui.h"
 #include "Ui/WindowManager.h"
 #include "ViewportManager.h"
 #include "World/CompanyManager.h"
@@ -50,10 +52,15 @@ namespace OpenLoco
     struct CargoMap
     {
         std::array<uint8_t, kMapSize> data = {};
+        TilePos2 displayMin{ kMapColumns, kMapRows }, displayMax{ -1, -1 };
+        uint64_t displayRevision = 0;
 
         void reset()
         {
             data.fill(0);
+            ++displayRevision;
+            displayMin = { kMapColumns, kMapRows };
+            displayMax = { -1, -1 };
         }
 
         bool mapHas1(const tile_coord_t x, const tile_coord_t y) const
@@ -73,6 +80,14 @@ namespace OpenLoco
         void setTile(const tile_coord_t x, const tile_coord_t y, const CatchmentFlags flag)
         {
             data[y * kMapColumns + x] |= (1 << enumValue(flag));
+            if (flag == CatchmentFlags::flag_0)
+            {
+                ++displayRevision;
+                displayMin.x = std::min(displayMin.x, x);
+                displayMin.y = std::min(displayMin.y, y);
+                displayMax.x = std::max(displayMax.x, x);
+                displayMax.y = std::max(displayMax.y, y);
+            }
         }
 
         void resetTile(const tile_coord_t x, const tile_coord_t y, const CatchmentFlags flag)
@@ -543,7 +558,21 @@ namespace OpenLoco
     // catchment flag should not be shifted (1, 2, 3, 4) and NOT (1 << 0, 1 << 1)
     void setCatchmentDisplay(const Station* station, const CatchmentFlags catchmentFlag)
     {
-        _cargoMap.resetTileRegion(0, 0, kMapColumns, kMapRows, catchmentFlag);
+        if (catchmentFlag == CatchmentFlags::flag_0)
+        {
+            const auto min = _cargoMap.displayMin, max = _cargoMap.displayMax;
+            if (max.x >= min.x && max.y >= min.y)
+            {
+                _cargoMap.resetTileRegion(min.x, min.y, max.x - min.x + 1, max.y - min.y + 1, catchmentFlag);
+            }
+            ++_cargoMap.displayRevision;
+            _cargoMap.displayMin = { kMapColumns, kMapRows };
+            _cargoMap.displayMax = { -1, -1 };
+        }
+        else
+        {
+            _cargoMap.resetTileRegion(0, 0, kMapColumns, kMapRows, catchmentFlag);
+        }
 
         if (station == nullptr)
         {
@@ -609,6 +638,75 @@ namespace OpenLoco
 
                     setStationCatchmentRegion(minPos, maxPos, catchmentFlag);
                 }
+            }
+        }
+    }
+
+    void invalidateCatchmentDisplay()
+    {
+        for (int y = _cargoMap.displayMin.y; y <= _cargoMap.displayMax.y; ++y)
+        {
+            for (int x = _cargoMap.displayMin.x; x <= _cargoMap.displayMax.x; ++x)
+            {
+                if (_cargoMap.mapHas1(x, y))
+                {
+                    TileManager::mapInvalidateTileFull(World::toWorldSpace(TilePos2{ static_cast<tile_coord_t>(x), static_cast<tile_coord_t>(y) }));
+                }
+            }
+        }
+    }
+
+    void drawTouchCatchment(Gfx::DrawingContext& ctx, ZoomLevel zoom)
+    {
+        if (!Ui::isTouchInputEnabled() || !World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea))
+        {
+            return;
+        }
+        const auto rotation = WindowManager::getCurrentRotation();
+        const auto& rt = ctx.currentRenderTarget();
+        const auto colour = Colours::getShade(Colour::white, 9);
+        static thread_local uint64_t revision = UINT64_MAX;
+        struct CoverageTile
+        {
+            std::array<Pos3, 4> corners;
+        };
+        static thread_local std::vector<CoverageTile> outlines;
+        if (revision != _cargoMap.displayRevision)
+        {
+            outlines.clear();
+            for (int y = _cargoMap.displayMin.y; y <= _cargoMap.displayMax.y; ++y)
+            {
+                for (int x = _cargoMap.displayMin.x; x <= _cargoMap.displayMax.x; ++x)
+                {
+                    if (!_cargoMap.mapHas1(x, y))
+                    {
+                        continue;
+                    }
+                    const auto pos = World::toWorldSpace(TilePos2{ static_cast<tile_coord_t>(x), static_cast<tile_coord_t>(y) });
+                    const auto heights = TileManager::getHeight(pos + Pos2{ 16, 16 });
+                    const coord_t z = std::max(heights.landHeight, heights.waterHeight);
+                    outlines.push_back({ { Pos3{ pos, z }, Pos3{ pos + Pos2{ 32, 0 }, z }, Pos3{ pos + Pos2{ 32, 32 }, z }, Pos3{ pos + Pos2{ 0, 32 }, z } } });
+                }
+            }
+            revision = _cargoMap.displayRevision;
+        }
+        for (const auto& outline : outlines)
+        {
+            std::array<Ui::Point, 4> corners;
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto projected = World::gameToScreen(outline.corners[i], rotation);
+                corners[i] = { zoom.applyInversedTo(projected.x), zoom.applyInversedTo(projected.y) };
+            }
+            const auto center = corners[0];
+            if (center.x + 64 < rt.x || center.x - 64 >= rt.x + rt.width || center.y + 64 < rt.y || center.y - 64 >= rt.y + rt.height)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < 4; ++i)
+            {
+                ctx.drawLine(corners[i], corners[(i + 1) % 4], colour);
             }
         }
     }
@@ -959,7 +1057,36 @@ namespace OpenLoco
         auto tr = Gfx::TextRenderer(drawingCtx);
         tr.setCurrentFont(kZoomToStationFonts[zoom.index()]);
         auto point = topLeft + Point(borderImages.width, 0);
-        tr.drawString(point, Colour::black, buffer);
+        if (Ui::isTouchInputEnabled())
+        {
+            const int width = Gfx::TextRenderer::getStringWidth(kZoomToStationFonts[zoom.index()], buffer);
+            constexpr int height = 12;
+            std::vector<uint8_t> textPixels(width * height, 0);
+            drawingCtx.pushRenderTarget({ textPixels.data(), 0, 0, width, height, 0 });
+            tr.drawString({ 0, 0 }, Colour::black, buffer);
+            drawingCtx.popRenderTarget();
+            const auto& target = drawingCtx.currentRenderTarget();
+            for (int y = 0; y < height * 3 / 2; ++y)
+            {
+                for (int x = 0; x < width * 3 / 2; ++x)
+                {
+                    const int dx = point.x + x, dy = point.y + y;
+                    if (dx < target.x || dx >= target.x + target.width || dy < target.y || dy >= target.y + target.height)
+                    {
+                        continue;
+                    }
+                    const auto pixel = textPixels[(y * 2 / 3) * width + x * 2 / 3];
+                    if (pixel)
+                    {
+                        target.bits[(dy - target.y) * (target.width + target.pitch) + dx - target.x] = pixel;
+                    }
+                }
+            }
+        }
+        else
+        {
+            tr.drawString(point, Colour::black, buffer);
+        }
     }
 
     // 0x0048DCA5
@@ -987,8 +1114,9 @@ namespace OpenLoco
             const auto vpPos = World::gameToScreen(labelCenter, WindowManager::getCurrentRotation());
 
             const auto font = kZoomToStationFonts[index];
-            const auto width = Gfx::TextRenderer::getStringWidth(font, buffer) + kZoomToStationBorder[index].width * 2;
-            const auto height = kZoomToStationBorder[index].height;
+            const auto textWidth = Gfx::TextRenderer::getStringWidth(font, buffer);
+            const auto width = (Ui::isTouchInputEnabled() ? textWidth * 3 / 2 : textWidth) + kZoomToStationBorder[index].width * 2;
+            const auto height = Ui::isTouchInputEnabled() ? 18 : kZoomToStationBorder[index].height;
 
             const auto [zoomWidth, zoomHeight] = WindowToViewport::scaleTransform(Ui::Point(width, height), virtualVp);
 

@@ -18,6 +18,7 @@
 #include "Objects/WaterObject.h"
 #include "Paint/Paint.h"
 #include "Paint/PaintTileDecorations.h"
+#include "Ui.h"
 #include "Ui/ViewportInteraction.h"
 #include "World/IndustryManager.h"
 #include "World/Station.h"
@@ -1679,7 +1680,7 @@ namespace OpenLoco::Paint
             }
         }
 
-        if (elSurface.water() == 0 && World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea)
+        if (!Ui::isTouchInputEnabled() && elSurface.water() == 0 && World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea)
             && isWithinCatchmentDisplay(session.getUnkPosition()))
         {
             // Attach to the terrain instead of sorting a second map object per
@@ -1816,7 +1817,7 @@ namespace OpenLoco::Paint
 
             session.addToPlotListAsParent(imageId, { 0, 0, waterHeight }, { 32, 32, -1 });
 
-            if (World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea)
+            if (!Ui::isTouchInputEnabled() && World::hasMapSelectionFlag(World::MapSelectionFlags::catchmentArea)
                 && isWithinCatchmentDisplay(session.getUnkPosition()))
             {
                 // Ports can highlight water too. Keep the overlay on the water

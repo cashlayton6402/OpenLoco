@@ -15,6 +15,7 @@
 #include "Scenario/ScenarioObjective.h"
 #include "SceneManager.h"
 #include "Ui/Dropdown.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/ToolManager.h"
 #include "Ui/Widget.h"
 #include "Ui/Widgets/ButtonWidget.h"
@@ -31,6 +32,7 @@
 #include "Ui/WindowManager.h"
 #include "World/CompanyManager.h"
 #include <OpenLoco/Math/Bound.hpp>
+#include <cstdio>
 
 namespace OpenLoco::Ui::Windows::ScenarioOptions
 {
@@ -40,6 +42,8 @@ namespace OpenLoco::Ui::Windows::ScenarioOptions
 
     namespace Common
     {
+        static void prepareTouch(Window& self);
+        static void drawTouch(Window& self, Gfx::DrawingContext& ctx);
         enum widx
         {
             frame,
@@ -174,6 +178,11 @@ namespace OpenLoco::Ui::Windows::ScenarioOptions
 
         static void draw(Window& window, Gfx::DrawingContext& drawingCtx)
         {
+            if (Ui::isTouchInputEnabled())
+            {
+                drawTouch(window, drawingCtx);
+                return;
+            }
             window.draw(drawingCtx);
             drawTabs(window, drawingCtx);
         }
@@ -236,6 +245,11 @@ namespace OpenLoco::Ui::Windows::ScenarioOptions
         // 0x0043FC91
         static void draw(Ui::Window& window, Gfx::DrawingContext& drawingCtx)
         {
+            if (Ui::isTouchInputEnabled())
+            {
+                Common::draw(window, drawingCtx);
+                return;
+            }
             auto tr = Gfx::TextRenderer(drawingCtx);
 
             Common::draw(window, drawingCtx);
@@ -1078,6 +1092,11 @@ namespace OpenLoco::Ui::Windows::ScenarioOptions
         // 0x0043F004
         static void draw(Ui::Window& window, Gfx::DrawingContext& drawingCtx)
         {
+            if (Ui::isTouchInputEnabled())
+            {
+                Common::draw(window, drawingCtx);
+                return;
+            }
             auto tr = Gfx::TextRenderer(drawingCtx);
 
             Common::draw(window, drawingCtx);
@@ -1295,6 +1314,193 @@ namespace OpenLoco::Ui::Windows::ScenarioOptions
         };
         // clang-format on
 
+        static void drawTouchControl(Gfx::DrawingContext& ctx, const Widget& widget, const WidgetState& state)
+        {
+            using namespace MobileTheme;
+            auto face = widget;
+            face.left = face.top = 0;
+            face.right = widget.width() - 1;
+            face.bottom = widget.height() - 1;
+            const auto ink = Colours::getShade(Colour::white, 9);
+            if (widget.type == WidgetType::checkbox)
+            {
+                face.right = 35;
+                face.top = (widget.height() - 36) / 2;
+                face.bottom = face.top + 35;
+                button(ctx, face, state.activated, state.disabled);
+                if (state.activated)
+                {
+                    for (int i = 0; i < 8; ++i)
+                    {
+                        ctx.fillRect(7 + i, face.top + 17 + i, 9 + i, face.top + 19 + i, ink, Gfx::RectFlags::none);
+                    }
+                    for (int i = 0; i < 14; ++i)
+                    {
+                        ctx.fillRect(14 + i, face.top + 24 - i, 16 + i, face.top + 26 - i, ink, Gfx::RectFlags::none);
+                    }
+                }
+                text(ctx, { 44, widget.height() / 2 - 12 }, widget.width() - 44, widget.text, FormatArgumentsView(widget.textArgs));
+                return;
+            }
+            const bool label = widget.type == WidgetType::label || widget.type == WidgetType::groupbox;
+            if (!label)
+            {
+                button(ctx, face, state.activated, state.disabled);
+            }
+            if (widget.text == StringIds::stepper_minus || widget.text == StringIds::stepper_plus)
+            {
+                plusMinus(ctx, { widget.width() / 2, widget.height() / 2 }, widget.text == StringIds::stepper_plus, !state.disabled);
+            }
+            else if (widget.text == StringIds::dropdown)
+            {
+                const int x = widget.width() / 2, y = widget.height() / 2;
+                for (int i = 0; i < 9; ++i)
+                {
+                    ctx.fillRect(x - 8 + i, y - 4 + i, x + 8 - i, y - 4 + i, ink, Gfx::RectFlags::none);
+                }
+            }
+            else if (widget.content != Widget::kContentNull && widget.content != Widget::kContentUnk)
+            {
+                const int reserved = widget.type == WidgetType::textbox ? 112 : widget.type == WidgetType::combobox ? 56
+                                                                                                                    : 12;
+                text(ctx, { 6, widget.height() / 2 - 12 }, widget.width() - reserved, widget.text, FormatArgumentsView(widget.textArgs), Colour::white, label ? std::nullopt : std::optional(false));
+            }
+        }
+
+        static void prepareTouch(Window& self)
+        {
+            self.touchRenderScale = 1.0f;
+            self.width = std::min<int>(920, Ui::width() - 24);
+            const int heights[] = { 488, 612, 304, 440 };
+            self.height = heights[self.currentTab];
+            self.x = (Ui::width() - self.width) / 2;
+            self.y = 56;
+            self.flags |= WindowFlags::transparent | WindowFlags::noBackground;
+            auto place = [&](int index, int x, int y, int width, int height = 44) {
+                auto& widget = self.widgets[index];
+                widget.left = x;
+                widget.top = y;
+                widget.right = x + width - 1;
+                widget.bottom = y + height - 1;
+                if (index >= 8)
+                {
+                    widget.events.draw = &drawTouchControl;
+                }
+            };
+            for (int index : { widx::frame, widx::caption, widx::panel })
+            {
+                self.widgets[index].hidden = true;
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                place(widx::tab_challenge + i, 0, 32 + i * 64, 56, 56);
+            }
+            place(widx::close_button, self.width - 48, 0, 43);
+            const int left = 76, width = self.width - left - 12, valueX = self.width - 264;
+            auto stepper = [&](int index, int x, int y, int width) {
+                place(index, x, y, width);
+                place(index + 1, x + width - 104, y, 48);
+                place(index + 2, x + width - 52, y, 48);
+            };
+            auto dropdown = [&](int index, int x, int y, int width) {
+                place(index, x, y, width);
+                place(index + 1, x + width - 48, y, 48);
+            };
+            if (self.currentTab == 0)
+            {
+                dropdown(Challenge::widx::objective_type, left, 44, width);
+                const int half = (width - 12) / 2;
+                stepper(Challenge::widx::objective_value, left, 100, half);
+                dropdown(Challenge::widx::objective_cargo, left + half + 12, 100, half);
+                place(Challenge::widx::check_be_top_company, left, 164, width);
+                place(Challenge::widx::check_be_within_top_three_companies, left, 216, width);
+                place(Challenge::widx::check_time_limit, left, 268, valueX - left - 12);
+                stepper(Challenge::widx::time_limit_value, valueX, 268, 252);
+            }
+            else if (self.currentTab == 1)
+            {
+                place(Companies::widx::max_competing_companies_label, left, 44, valueX - left - 12);
+                stepper(Companies::widx::max_competing_companies, valueX, 44, 252);
+                place(Companies::widx::delay_before_competing_companies_start_label, left, 96, valueX - left - 12);
+                stepper(Companies::widx::delay_before_competing_companies_start, valueX, 96, 252);
+                place(Companies::widx::groupbox_preferred_ai, left, 150, width, 28);
+                for (int i = 0; i < 3; ++i)
+                {
+                    place(Companies::widx::preferred_intelligence_label + i * 3, left, 180 + i * 52, valueX - left - 12);
+                    dropdown(Companies::widx::preferred_intelligence + i * 3, valueX, 180 + i * 52, 252);
+                }
+                for (int group = 0; group < 2; ++group)
+                {
+                    const int heading = group ? Companies::widx::groupbox_forbid_player_vehicles : Companies::widx::groupbox_forbid_competitor_vehicles;
+                    const int top = 342 + group * 136;
+                    place(heading, left, top, width, 28);
+                    const int column = (width - 16) / 3;
+                    // Preserve the native enum/bit order while arranging two rows of three.
+                    const int columns[] = { 0, 1, 1, 0, 2, 2 }, rows[] = { 0, 0, 1, 1, 0, 1 };
+                    for (int i = 0; i < 6; ++i)
+                    {
+                        place(heading + 1 + i, left + columns[i] * (column + 8), top + 30 + rows[i] * 48, column);
+                    }
+                }
+            }
+            else if (self.currentTab == 2)
+            {
+                for (int i = 0; i < 3; ++i)
+                {
+                    place(Finances::widx::starting_loan_label + i * 4, left, 52 + i * 72, valueX - left - 12);
+                    stepper(Finances::widx::starting_loan + i * 4, valueX, 52 + i * 72, 252);
+                }
+            }
+            else
+            {
+                place(ScenarioTab::widx::change_name_btn, self.width - 164, 72, 152);
+                dropdown(ScenarioTab::widx::scenario_group, valueX - 100, 156, 352);
+                place(ScenarioTab::widx::change_details_btn, self.width - 164, 224, 152);
+            }
+        }
+
+        static void drawTouch(Window& self, Gfx::DrawingContext& ctx)
+        {
+            using namespace MobileTheme;
+            MobileTheme::panel(ctx, 64, 0, self.width - 64, self.height, self.widgets[widx::caption].text);
+            self.draw(ctx);
+            const auto* skin = ObjectManager::get<InterfaceSkinObject>();
+            const uint32_t icons[] = { InterfaceSkin::ImageIds::tab_cup_frame0, InterfaceSkin::ImageIds::tab_companies, InterfaceSkin::ImageIds::tab_finances_frame0, InterfaceSkin::ImageIds::tab_scenario_details };
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto& widget = self.widgets[widx::tab_challenge + i];
+                if (!widget.hidden)
+                {
+                    button(ctx, widget, self.currentTab == i);
+                    sprite(ctx, { widget.midX(), widget.midY() }, skin->img + icons[i]);
+                }
+            }
+            const int left = 82, width = self.width - left - 12;
+            if (self.currentTab == 0)
+            {
+                text(ctx, { left, 334 }, width, StringIds::challenge_label);
+                FormatArguments args{};
+                Scenario::formatChallengeArguments(Scenario::getObjective(), Scenario::getObjectiveProgress(), args);
+                wrappedText(ctx, { left, 366 }, width, 112, StringIds::challenge_value, args);
+            }
+            else if (self.currentTab == 3)
+            {
+                const auto& options = Scenario::getOptions();
+                const auto* stex = ObjectManager::get<ScenarioTextObject>();
+                auto* buffer = StringManager::getBufferString(StringIds::buffer_2039);
+                std::snprintf(buffer, 512, "%s", options.scenarioName);
+                FormatArguments name{};
+                name.push(stex ? stex->name : StringIds::buffer_2039);
+                wrappedText(ctx, { left, 46 }, width - 176, 96, StringIds::scenario_name_stringid, name);
+                text(ctx, { left, 166 }, width - 364, StringIds::scenario_group);
+                text(ctx, { left, 234 }, width - 176, StringIds::scenario_details);
+                std::snprintf(buffer, 512, "%s", options.scenarioDetails);
+                FormatArguments details{};
+                details.push(stex ? stex->details : StringIds::buffer_2039);
+                wrappedText(ctx, { left, 286 }, width, 146, StringIds::black_stringid, details);
+            }
+        }
+
         static void prepareDraw(Window& self)
         {
             // Activate the current tab.
@@ -1314,6 +1520,10 @@ namespace OpenLoco::Ui::Windows::ScenarioOptions
 
             self.widgets[Common::widx::panel].right = self.width - 1;
             self.widgets[Common::widx::panel].bottom = self.height - 1;
+            if (Ui::isTouchInputEnabled())
+            {
+                prepareTouch(self);
+            }
         }
 
         // 0x0043F16B
