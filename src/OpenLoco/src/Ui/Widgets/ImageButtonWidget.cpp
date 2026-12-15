@@ -2,6 +2,8 @@
 #include "Graphics/Colour.h"
 #include "Graphics/ImageIds.h"
 #include "Graphics/TextRenderer.h"
+#include "Ui.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/Widgets/LabelWidget.h"
 #include "Ui/Window.h"
 
@@ -99,6 +101,26 @@ namespace OpenLoco::Ui::Widgets
     // 0x004CB164
     void ImageButton::draw(Gfx::DrawingContext& drawingCtx, const Widget& widget, const WidgetState& widgetState)
     {
+        if (Ui::isTouchInputEnabled() && widget.width() >= 44 && widget.height() >= 32)
+        {
+            auto local = widget;
+            local.left = 0;
+            local.top = 0;
+            local.right = widget.width() - 1;
+            local.bottom = widget.height() - 1;
+            MobileTheme::button(drawingCtx, local, widgetState.activated, widgetState.disabled);
+            if (widget.image != Widget::kContentNull && widget.image != Widget::kContentUnk)
+            {
+                auto image = ImageId::fromUInt32(widget.image & ~Widget::kImageIdColourSet);
+                if ((widget.image & Widget::kImageIdColourSet) == 0)
+                {
+                    image = image.withPrimary(widgetState.colour.c());
+                }
+                MobileTheme::sprite(drawingCtx, { widget.width() / 2, widget.height() / 2 }, image.toUInt32(), widget.width() - 8, widget.height() - 8);
+            }
+            return;
+        }
+
         if (!widgetState.disabled && widgetState.hovered)
         {
             // TODO: Fix mixed windows

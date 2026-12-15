@@ -20,6 +20,7 @@
 #include "Ui/WindowManager.h"
 #include "Ui/WindowType.h"
 #include "World/CompanyManager.h"
+#include <OpenLoco/Platform/Platform.h>
 
 namespace OpenLoco::Game
 {
@@ -81,7 +82,9 @@ namespace OpenLoco::Game
     // 0x004418DB
     [[nodiscard]] std::optional<std::string> saveScenarioOpen()
     {
-        auto path = Environment::getPath(Environment::PathId::scenarios) / Scenario::getOptions().scenarioName;
+        const auto directory = Platform::getUserDirectory() / "Scenarios";
+        fs::create_directories(directory);
+        auto path = directory / Scenario::getOptions().scenarioName;
         auto savePath = path.u8string() + S5::extensionSC5;
 
         return openBrowsePrompt(savePath, StringIds::title_prompt_save_scenario, browse_type::save, S5::filterSC5);

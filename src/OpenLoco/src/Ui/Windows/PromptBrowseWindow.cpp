@@ -32,6 +32,7 @@
 #include <OpenLoco/Utility/String.hpp>
 #include <SDL3/SDL_keycode.h>
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -410,7 +411,7 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         const uint16_t maxWidth = self.widgets[widx::folder_path].width() - folderLabelWidth;
         auto nameBuffer = _currentDirectory.u8string();
         nameBuffer = Localisation::convertUnicodeToLoco(nameBuffer);
-        strncpy(&_displayFolderBuffer[0], nameBuffer.c_str(), 512);
+        std::snprintf(_displayFolderBuffer, std::size(_displayFolderBuffer), "%s", nameBuffer.c_str());
         uint16_t folderWidth = Gfx::TextRenderer::getStringWidth(Gfx::Font::medium_bold, _displayFolderBuffer);
 
         // If the folder already fits, we're done.
@@ -419,27 +420,18 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
             return;
         }
 
-        const char* relativeDirectory = nameBuffer.c_str();
+        // iOS sandbox paths can be much longer than the available label. Build
+        // each candidate afresh; appending to the full path could overflow the
+        // buffer and scanning beyond its final separator could hang the dialog.
+        auto remaining = nameBuffer;
+        std::string display;
         do
         {
-            // If we're omitting part of the folder, prepend ellipses.
-            if (relativeDirectory != nameBuffer.c_str())
-            {
-                strncpy(_displayFolderBuffer, "...", std::size(_displayFolderBuffer) - 1);
-            }
-
-            // Seek the next directory separator token.
-            while (*relativeDirectory != '\0' && *relativeDirectory != fs::path::preferred_separator)
-            {
-                relativeDirectory++;
-            }
-
-            // Use the truncated directory name in the buffer.
-            strncat(_displayFolderBuffer, relativeDirectory, std::size(_displayFolderBuffer) - 1);
-
-            // Prepare for the next pass, if needed.
-            relativeDirectory++;
-        } while (Gfx::TextRenderer::getStringWidth(Gfx::Font::medium_bold, _displayFolderBuffer) > maxWidth);
+            const auto separator = remaining.find_first_of("/\\", 1);
+            remaining.erase(0, separator == std::string::npos ? 1 : separator);
+            display = "..." + remaining;
+        } while (!remaining.empty() && Gfx::TextRenderer::getStringWidth(Gfx::Font::medium_bold, display.c_str()) > maxWidth);
+        std::snprintf(_displayFolderBuffer, std::size(_displayFolderBuffer), "%s", display.c_str());
     }
 
     static FormatArguments getStringPtrFormatArgs(const char* buffer)

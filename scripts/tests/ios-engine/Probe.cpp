@@ -42,6 +42,10 @@ static void require(bool condition, const char* message)
 
 void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 
+void runCloneTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, OpenLoco::EntityId trainId, const fs::path& user);
+void runObjectTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
+void runEditorTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
+
 static void frames(OpenLoco::App::EngineSession& engine, int count)
 {
     for (int i = 0; i < count; ++i)
@@ -67,7 +71,7 @@ static void screenshot(const fs::path& output)
 
 int main(int argc, char** argv)
 {
-    if (argc != 3)
+    if (argc < 3 || argc > 4)
     {
         return 2;
     }
@@ -79,6 +83,7 @@ int main(int argc, char** argv)
     }
     SDL_Window* window = SDL_CreateWindow("OpenLoco engine probe", 1024, 768, SDL_WINDOW_HIDDEN);
     OpenLoco::App::EngineSession engine;
+    std::cout << std::unitbuf;
     try
     {
         OpenLoco::Platform::initialise();
@@ -177,7 +182,10 @@ int main(int argc, char** argv)
         require(OpenLoco::ScenarioManager::getScenarioTicks() > before, "Advance the actual world simulation");
         std::cout << "PASS real scenario gameplay, simulation ticks=" << OpenLoco::ScenarioManager::getScenarioTicks() << '\n';
         screenshot(fs::u8path(argv[1]) / "gameplay.png");
-        runTouchChecks(engine, window, fs::u8path(argv[1]));
+        if (argc == 3)
+        {
+            runTouchChecks(engine, window, fs::u8path(argv[1]));
+        }
         OpenLoco::GameCommands::setUpdatingCompanyId(OpenLoco::CompanyManager::getControllingId());
         auto purchased = OpenLoco::EntityId::null;
         for (uint16_t index = 0; index < OpenLoco::ObjectManager::getMaxObjects(OpenLoco::ObjectType::vehicle); ++index)
@@ -199,6 +207,10 @@ int main(int argc, char** argv)
         }
         require(purchased != OpenLoco::EntityId::null && OpenLoco::EntityManager::get<OpenLoco::Vehicles::VehicleHead>(purchased) != nullptr, "Create an actual playable vehicle");
         std::cout << "PASS vehicle purchase through gameplay command\n";
+        if (argc == 4 && std::string_view(argv[3]) == "clone")
+        {
+            runCloneTouchChecks(engine, window, purchased, fs::u8path(argv[1]));
+        }
         const auto suspendedTicks = OpenLoco::ScenarioManager::getScenarioTicks();
         engine.suspend();
         SDL_Delay(600);
@@ -228,8 +240,13 @@ int main(int argc, char** argv)
         // such lock; permit this diagnostic process to start a second session.
         OpenLoco::Config::get().allowMultipleInstances = true;
         OpenLoco::Config::write();
+        OpenLoco::Config::get().scaleFactor = 1.25f;
+        OpenLoco::Config::write();
         engine.stop();
         engine.start(window, installation);
+        require(OpenLoco::Config::get().scaleFactor == 1.25f, "UI scale survives callback restart");
+        OpenLoco::Config::get().scaleFactor = 1.0f;
+        OpenLoco::Ui::triggerResize();
         frames(engine, 4);
         require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Restart engine after shutdown");
         std::cout << "PASS callback session restart\n";
@@ -250,10 +267,14 @@ int main(int argc, char** argv)
             }
             require(selection.selectObject(OpenLoco::ObjectManager::SelectObjectModes::defaultSelect, region->object._header), "Select North American editor objects and dependents");
         }
+        runObjectTouchChecks(engine, window, fs::u8path(argv[1]));
         std::cout << "CHECK editor region=" << region->object._name << '\n';
         OpenLoco::EditorController::goToNextStep();
         frames(engine, 4);
         require(OpenLoco::EditorController::getCurrentStep() == OpenLoco::EditorController::Step::landscapeEditor, "Reach terrain-generation editor step");
+        runEditorTouchChecks(engine, window, fs::u8path(argv[1]));
+        OpenLoco::EditorController::init();
+        frames(engine, 4);
         OpenLoco::GameCommands::LoadSaveQuitGameArgs quitArgs{};
         quitArgs.loadQuitMode = OpenLoco::LoadOrQuitMode::returnToTitlePrompt;
         quitArgs.saveMode = OpenLoco::GameCommands::LoadSaveQuitGameArgs::SaveMode::promptSave;

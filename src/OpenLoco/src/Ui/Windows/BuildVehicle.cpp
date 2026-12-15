@@ -1545,18 +1545,18 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             window.widgets[widx::panel].hidden = false;
             window.widgets[widx::panel].events.draw = nullptr;
             place(widx::panel, 64, 28, listRight - 64, height - 28);
-            place(widx::close_button, width - 48, 0, 44, 40);
+            place(widx::close_button, listRight - 48, 0, 44, 40);
             window.widgets[widx::close_button].events.draw = &Widgets::Button::draw;
             window.widgets[widx::close_button].text = StringIds::label_button_cancel;
-            const int filterTop = 32;
+            const int filterTop = 48;
             place(widx::searchBox, 70, filterTop, listRight - 120, 40);
             place(widx::searchClearButton, listRight - 44, filterTop, 40, 40);
             const int filterWidth = (listRight - 72) / 3;
             for (int i = 0; i < 3; ++i)
             {
                 const int label = widx::filterLabel + i * 2;
-                place(label, 70 + i * filterWidth, 76, filterWidth - 2, 40);
-                place(label + 1, 70 + (i + 1) * filterWidth - 42, 76, 40, 40);
+                place(label, 70 + i * filterWidth, 92, filterWidth - 2, 40);
+                place(label + 1, 70 + (i + 1) * filterWidth - 42, 92, 40, 40);
             }
             for (int i = widx::searchBox; i <= widx::sortDropdown; ++i)
             {
@@ -1582,7 +1582,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 window.widgets[widx::tab_track_type_0 + i].events.draw = &Widgets::Button::draw;
                 window.widgets[widx::tab_track_type_0 + i].text = StringIds::empty;
             }
-            const int listTop = window.mobilePage ? 120 : 32;
+            const int listTop = window.mobilePage ? 144 : 48;
             place(widx::scrollview_vehicle_selection, 70, listTop, listRight - 78, height - listTop - 48);
             place(widx::scrollview_vehicle_preview, listRight + 8, 36, width - listRight - 16, 74);
             window.widgets[widx::scrollview_vehicle_preview].hidden = window.rowHover == -1;
@@ -1592,15 +1592,17 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             const WidgetId filtersId("mobile_shop_filters");
             if (window.widgets.size() == widx::buy_vehicle + 1)
             {
-                window.widgets.push_back(Widgets::Button(filtersId, { listRight - 44, 0 }, { 40, 28 }, WindowColour::secondary, StringIds::filterComponents));
+                window.widgets.push_back(Widgets::Button(filtersId, { listRight - 44, 0 }, { 40, 28 }, WindowColour::secondary, StringIds::touch_filters));
                 window.widgets.push_back(Widgets::Button(WidgetId("mobile_shop_new"), { 0, 0 }, { 112, 40 }, WindowColour::secondary, StringIds::mobile_new_vehicle));
                 window.widgets.push_back(Widgets::Button(WidgetId("mobile_shop_view"), { 0, 0 }, { 112, 40 }, WindowColour::secondary, StringIds::mobile_view_vehicle));
             }
             auto& filters = window.widgets[widx::buy_vehicle + 1];
-            filters.left = listRight - 44;
-            filters.right = listRight - 4;
+            filters.left = listRight - 96;
+            filters.right = listRight - 52;
             filters.top = 0;
-            filters.bottom = 27;
+            filters.bottom = 39;
+            filters.text = StringIds::empty;
+            filters.tooltip = StringIds::touch_filters;
             for (int i = 0; i < 2; ++i)
             {
                 auto& action = window.widgets[widx::buy_vehicle + 2 + i];
@@ -1661,6 +1663,14 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 MobileTheme::panel(drawingCtx, listRight + 4, 0, self.width - listRight - 4, self.height, ObjectManager::get<VehicleObject>(self.rowHover)->name);
             }
             self.draw(drawingCtx);
+            const auto& filter = self.widgets[widx::buy_vehicle + 1];
+            MobileTheme::button(drawingCtx, filter, self.mobilePage != 0);
+            const auto ink = Colours::getShade(Colour::yellow, 7);
+            for (int band = 0; band < 12; ++band)
+            {
+                drawingCtx.fillRect(filter.midX() - 14 + band, filter.midY() - 10 + band, filter.midX() + 14 - band, filter.midY() - 10 + band, ink, Gfx::RectFlags::none);
+            }
+            drawingCtx.fillRect(filter.midX() - 3, filter.midY(), filter.midX() + 3, filter.midY() + 11, ink, Gfx::RectFlags::none);
             const auto* skin = ObjectManager::get<InterfaceSkinObject>();
             for (const auto& tab : _transportTypeTabInformation)
             {

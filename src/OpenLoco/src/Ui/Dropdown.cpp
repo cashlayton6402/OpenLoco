@@ -429,7 +429,7 @@ namespace OpenLoco::Ui::Dropdown
 
             flags &= ~(1 << 6);
 
-            if (Ui::isMobileUi())
+            if (Ui::isTouchInputEnabled())
             {
                 _dropdownItemHeight = std::max<int>(_dropdownItemHeight, std::min<int>(44, (Ui::height() - 8) / std::max<int>(1, static_cast<int>(count))));
             }
@@ -541,7 +541,7 @@ namespace OpenLoco::Ui::Dropdown
 
         flags &= ~(1 << 6);
 
-        if (Ui::isMobileUi())
+        if (Ui::isTouchInputEnabled())
         {
             _dropdownItemHeight = std::max<int>(_dropdownItemHeight, std::min<int>(44, (Ui::height() - 8) / std::max<int>(1, static_cast<int>(count))));
         }

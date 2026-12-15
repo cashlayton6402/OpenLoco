@@ -265,13 +265,19 @@ namespace OpenLoco::Ui::MobileTheme
     // from the reference screenshots or written into the app's asset bundle.
     inline void sprite(Gfx::DrawingContext& ctx, Point centre, uint32_t image, int maxWidth = 54, int maxHeight = 54, bool remapButtonFace = false)
     {
+        const auto destination = ctx.currentRenderTarget();
+        if (!destination.getUiRect().intersects(Ui::Rect(centre.x - maxWidth / 2 - 1, centre.y - maxHeight / 2 - 1, maxWidth + 2, maxHeight + 2)))
+        {
+            return;
+        }
         const auto* element = Gfx::getG1Element(ImageId::fromUInt32(image).getIndex());
         if (!element || element->width <= 0 || element->height <= 0 || element->width > 512 || element->height > 512)
         {
             return;
         }
         const int w = element->width, h = element->height;
-        std::vector<uint8_t> bits(static_cast<size_t>(w) * h, 0);
+        static thread_local std::vector<uint8_t> bits;
+        bits.assign(static_cast<size_t>(w) * h, 0);
         const Gfx::RenderTarget target{ bits.data(), 0, 0, w, h, 0 };
         ctx.pushRenderTarget(target);
         if (remapButtonFace)
@@ -304,29 +310,34 @@ namespace OpenLoco::Ui::MobileTheme
         const int scale = std::max(1, std::min(maxWidth * 100 / contentWidth, maxHeight * 100 / contentHeight));
         const int outWidth = std::max(1, contentWidth * scale / 100), outHeight = std::max(1, contentHeight * scale / 100);
         const int left = centre.x - outWidth / 2, top = centre.y - outHeight / 2;
-        for (int y = minY; y <= maxY; ++y)
         {
-            const int outTop = top + (y - minY) * outHeight / contentHeight;
-            const int outBottom = top + (y - minY + 1) * outHeight / contentHeight - 1;
-            if (outBottom < outTop)
+            const int beginX = std::max<int>(left, destination.x), endX = std::min<int>(left + outWidth, destination.x + destination.width);
+            const int beginY = std::max<int>(top, destination.y), endY = std::min<int>(top + outHeight, destination.y + destination.height);
+            if (beginX >= endX || beginY >= endY)
             {
-                continue;
+                return;
             }
-            for (int x = minX; x <= maxX;)
+            std::vector<int> columns(endX - beginX);
+            for (int x = beginX; x < endX; ++x)
             {
-                const auto colour = bits[static_cast<size_t>(y) * w + x];
-                const int begin = x++;
-                while (x <= maxX && bits[static_cast<size_t>(y) * w + x] == colour)
+                columns[x - beginX] = minX + ((x - left + 1) * contentWidth - 1) / outWidth;
+            }
+            for (int y = beginY; y < endY; ++y)
+            {
+                const int sourceY = minY + ((y - top + 1) * contentHeight - 1) / outHeight;
+                auto* output = destination.bits + (y - destination.y) * (destination.width + destination.pitch) + beginX - destination.x;
+                const auto* source = bits.data() + static_cast<size_t>(sourceY) * w;
+                for (int x = beginX; x < endX; ++x)
                 {
-                    ++x;
-                }
-                const int outLeft = left + (begin - minX) * outWidth / contentWidth;
-                const int outRight = left + (x - minX) * outWidth / contentWidth - 1;
-                if (colour != 0 && outRight >= outLeft)
-                {
-                    ctx.fillRect(outLeft, outTop, outRight, outBottom, colour, Gfx::RectFlags::none);
+                    const auto colour = source[columns[x - beginX]];
+                    if (colour)
+                    {
+                        *output = colour;
+                    }
+                    ++output;
                 }
             }
+            return;
         }
     }
 }

@@ -2,11 +2,16 @@
 #include "GameTouch.h"
 #include <OpenLoco/Config.h>
 #include <OpenLoco/Date.h>
+#include <OpenLoco/EditorController.h>
 #include <OpenLoco/Entities/EntityManager.h>
 #include <OpenLoco/Game.h>
 #include <OpenLoco/GameCommands/GameCommands.h>
+#include <OpenLoco/GameCommands/Vehicles/CloneVehicle.h>
+#include <OpenLoco/GameCommands/Vehicles/VehicleSell.h>
 #include <OpenLoco/Graphics/Gfx.h>
+#include <OpenLoco/Graphics/ImageIds.h>
 #include <OpenLoco/Graphics/RenderTarget.h>
+#include <OpenLoco/Graphics/SoftwareDrawingContext.h>
 #include <OpenLoco/Graphics/SoftwareDrawingEngine.h>
 #include <OpenLoco/Gui.h>
 #include <OpenLoco/Input.h>
@@ -16,18 +21,24 @@
 #include <OpenLoco/Map/SurfaceElement.h>
 #include <OpenLoco/Map/TileManager.h>
 #include <OpenLoco/Objects/IndustryObject.h>
+#include <OpenLoco/Objects/ObjectIndex.h>
 #include <OpenLoco/Objects/ObjectManager.h>
 #include <OpenLoco/Objects/RoadObject.h>
 #include <OpenLoco/Objects/TrackObject.h>
 #include <OpenLoco/Objects/VehicleObject.h>
+#include <OpenLoco/Scenario/Scenario.h>
+#include <OpenLoco/Scenario/ScenarioManager.h>
+#include <OpenLoco/Scenario/ScenarioOptions.h>
 #include <OpenLoco/SceneManager.h>
 #include <OpenLoco/Ui.h>
 #include <OpenLoco/Ui/Dropdown.h>
+#include <OpenLoco/Ui/MobileTheme.h>
 #include <OpenLoco/Ui/ToolManager.h>
 #include <OpenLoco/Ui/ViewportInteraction.h>
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Ui/Windows/Construction/Construction.h>
 #include <OpenLoco/Vehicles/Vehicle.h>
+#include <OpenLoco/Vehicles/VehicleHead.h>
 #include <OpenLoco/Vehicles/VehicleManager.h>
 #include <OpenLoco/Viewport.hpp>
 #include <OpenLoco/World/Company.h>
@@ -74,6 +85,7 @@ namespace
     {
         auto* window = WindowManager::find(type);
         check(window != nullptr, "Touch regression window exists");
+        window->callPrepareDraw();
         for (const auto& widget : window->widgets)
         {
             if (widget.id == id && widget.type != WidgetType::empty && !widget.hidden)
@@ -173,6 +185,177 @@ namespace
             self.touch->process();
         }
     };
+
+    void referenceSprite(Gfx::DrawingContext& ctx, Point centre, uint32_t image, int maxWidth = 54, int maxHeight = 54, bool remapButtonFace = false)
+    {
+        const auto* element = Gfx::getG1Element(ImageId::fromUInt32(image).getIndex());
+        if (!element || element->width <= 0 || element->height <= 0 || element->width > 512 || element->height > 512)
+        {
+            return;
+        }
+        const int w = element->width, h = element->height;
+        std::vector<uint8_t> bits(static_cast<size_t>(w) * h, 0);
+        const Gfx::RenderTarget target{ bits.data(), 0, 0, w, h, 0 };
+        ctx.pushRenderTarget(target);
+        if (remapButtonFace)
+        {
+            // These legacy glyphs use the primary-colour ramp for their button
+            // face. Leaving it unremapped displays the palette's white placeholders.
+            image = ImageId::fromUInt32(image).withPrimary(Colour::grey).toUInt32();
+        }
+        ctx.drawImage(ZoomLevel::full, -element->xOffset, -element->yOffset, image);
+        ctx.popRenderTarget();
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; ++y)
+        {
+            for (int x = 0; x < w; ++x)
+            {
+                if (bits[static_cast<size_t>(y) * w + x] != 0)
+                {
+                    minX = std::min(minX, x);
+                    minY = std::min(minY, y);
+                    maxX = std::max(maxX, x);
+                    maxY = std::max(maxY, y);
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY)
+        {
+            return;
+        }
+        const int contentWidth = maxX - minX + 1, contentHeight = maxY - minY + 1;
+        const int scale = std::max(1, std::min(maxWidth * 100 / contentWidth, maxHeight * 100 / contentHeight));
+        const int outWidth = std::max(1, contentWidth * scale / 100), outHeight = std::max(1, contentHeight * scale / 100);
+        const int left = centre.x - outWidth / 2, top = centre.y - outHeight / 2;
+        for (int y = minY; y <= maxY; ++y)
+        {
+            const int outTop = top + (y - minY) * outHeight / contentHeight;
+            const int outBottom = top + (y - minY + 1) * outHeight / contentHeight - 1;
+            if (outBottom < outTop)
+            {
+                continue;
+            }
+            for (int x = minX; x <= maxX;)
+            {
+                const auto colour = bits[static_cast<size_t>(y) * w + x];
+                const int begin = x++;
+                while (x <= maxX && bits[static_cast<size_t>(y) * w + x] == colour)
+                {
+                    ++x;
+                }
+                const int outLeft = left + (begin - minX) * outWidth / contentWidth;
+                const int outRight = left + (x - minX) * outWidth / contentWidth - 1;
+                if (colour != 0 && outRight >= outLeft)
+                {
+                    ctx.fillRect(outLeft, outTop, outRight, outBottom, colour, Gfx::RectFlags::none);
+                }
+            }
+        }
+    }
+    void renderChecks()
+    {
+        for (const auto image : { ImageIds::tab_object_world, ImageIds::colour_swatch_recolourable, ImageIds::tab_object_landscape })
+        {
+            for (int limit : { 15, 44, 60, 91 })
+            {
+                for (int offset : { -20, 0, 40 })
+                {
+                    std::vector<uint8_t> expected(167 * 140, 17), actual = expected;
+                    Gfx::SoftwareDrawingContext reference, optimized;
+                    reference.pushRenderTarget({ expected.data(), 13, 19, 160, 140, 7 });
+                    optimized.pushRenderTarget({ actual.data(), 13, 19, 160, 140, 7 });
+                    referenceSprite(reference, { static_cast<int16_t>(50 + offset), 62 }, image, limit, limit, true);
+                    MobileTheme::sprite(optimized, { static_cast<int16_t>(50 + offset), 62 }, image, limit, limit, true);
+                    check(actual == expected, "Optimized sprite blit exactly matches reference including clipping and pitch");
+                }
+            }
+        }
+        auto viewport = *WindowManager::getMainWindow()->viewports[0];
+        const auto centreX = viewport.viewX + viewport.viewWidth / 2, centreY = viewport.viewY + viewport.viewHeight / 2;
+        for (const auto zoom : { ZoomLevel::full, ZoomLevel::quarter, ZoomLevel::eighth })
+        {
+            viewport.zoom = zoom;
+            viewport.smoothScale = zoom == ZoomLevel::full ? 1.4f : 1.0f;
+            viewport.viewWidth = viewport.zoom.applyTo(viewport.width) * viewport.smoothScale;
+            viewport.viewHeight = viewport.zoom.applyTo(viewport.height) * viewport.smoothScale;
+            viewport.viewX = centreX - viewport.viewWidth / 2;
+            viewport.viewY = centreY - viewport.viewHeight / 2;
+            std::vector<uint8_t> baseline(1024 * 768), parallel(baseline.size());
+            auto render = [&](std::vector<uint8_t>& pixels, bool touch) {
+                Ui::setTouchInputEnabled(touch);
+                Gfx::SoftwareDrawingContext context;
+                context.pushRenderTarget({ pixels.data(), 0, 0, 1024, 768, 0 });
+                viewport.render(context);
+            };
+            render(baseline, false);
+            render(parallel, true);
+            check(baseline == parallel, "Bounded map workers match existing renderer pixel for pixel");
+            for (const bool touch : { false, true })
+            {
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 24; ++i)
+                {
+                    render(parallel, touch);
+                }
+                const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 24;
+                std::cout << "TIMING map zoom=" << int(zoom) << " bounded-workers=" << touch << " render-ms=" << ms << '\n';
+            }
+        }
+        Ui::setTouchInputEnabled(true);
+        std::cout << "PASS clipped sprite pixel equivalence and bounded map renderer equivalence at three zoom levels\n";
+    }
+
+    struct QuoteFeed
+    {
+        App::GameTouch* touch;
+        bool accept;
+        fs::path image;
+        int64_t cash;
+        int frames = 0, stage = 0;
+        static void pump(void* context)
+        {
+            auto& self = *static_cast<QuoteFeed*>(context);
+            check(++self.frames < 120, "Clone quote must not hang");
+            if (WindowManager::find(WindowType::confirmationPrompt) && self.stage++ == 1)
+            {
+                check(CompanyManager::getPlayerCompany()->cash.asInt64() == self.cash, "Clone quote never spends money before approval");
+                screenshot(self.image);
+                queueTap(*self.touch, widgetPoint(WindowType::confirmationPrompt, WidgetId(self.accept ? "okButton" : "cancelButton")));
+            }
+            self.touch->process();
+        }
+    };
+
+    void cloneChecks(App::EngineSession& engine, App::GameTouch& touch, EntityId trainId, const fs::path& user)
+    {
+        GameCommands::VehicleCloneArgs clone{};
+        clone.vehicleHeadId = trainId;
+        const auto cloneCost = GameCommands::doCommand(clone, GameCommands::Flags::none);
+        check(cloneCost != GameCommands::kFailure, "Native clone price can be quoted");
+        for (const bool accept : { false, true })
+        {
+            const auto beforeClone = CompanyManager::getPlayerCompany()->cash.asInt64();
+            std::cout << "CHECK before clone tap accept=" << accept << " state=" << int(Input::state()) << " tab=" << WindowManager::find(WindowType::vehicle)->currentTab << '\n';
+            tap(engine, touch, WindowType::vehicle, WidgetId("buildNew"));
+            std::cout << "CHECK after clone tap state=" << int(Input::state()) << " dropdown=" << (WindowManager::find(WindowType::dropdown) != nullptr) << " shop=" << (WindowManager::find(WindowType::buildVehicle) != nullptr) << '\n';
+            screenshot(user / "clone-menu-debug.png");
+            QuoteFeed quote{ &touch, accept, user / (accept ? "clone-confirm.png" : "clone-cancel.png"), beforeClone };
+            Input::setTouchInputHook(QuoteFeed::pump, &quote);
+            queueTap(touch, row(1));
+            ticks(engine);
+            Input::setTouchInputHook([](void* context) { static_cast<App::GameTouch*>(context)->process(); }, &touch);
+            check(CompanyManager::getPlayerCompany()->cash.asInt64() == beforeClone - (accept ? cloneCost : 0), "Clone Cancel costs nothing; confirmation spends exactly the quoted price");
+            if (accept)
+            {
+                const auto created = GameCommands::getLegacyReturnState().lastCreatedVehicleId;
+                check(created != trainId && EntityManager::get<Vehicles::VehicleHead>(created) != nullptr, "Confirmed clone creates a separate playable vehicle");
+                GameCommands::VehicleSellArgs cleanup{};
+                cleanup.car = created;
+                check(GameCommands::doCommand(cleanup, GameCommands::Flags::apply) != GameCommands::kFailure, "Sell clone fixture so later construction checks retain their budget");
+            }
+        }
+        std::cout << "PASS clone cost preview, cancel and exact quoted purchase price\n";
+    }
 
     size_t transportCount()
     {
@@ -557,8 +740,10 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
     using namespace OpenLoco::Ui;
     App::GameTouch touch;
     touch.attach(window);
+    renderChecks();
     try
     {
+        std::cerr << "CHECK start touch regression\n";
         // Complete/dismiss the scenario's owner naming prompt through raw taps.
         if (WindowManager::find(WindowType::textInput))
         {
@@ -567,6 +752,7 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
             tap(engine, touch, WindowType::textInput, WidgetId("close"));
             check(!SDL_TextInputActive(window), "Closing text dialog hides keyboard");
         }
+        std::cerr << "CHECK open classic shop\n";
         WindowManager::closeAllFloatingWindows();
         Windows::BuildVehicle::openByType(VehicleType::train);
         ticks(engine);
@@ -586,6 +772,27 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         tap(engine, touch, WindowType::stationList, WidgetId("close_button"));
         check(!WindowManager::find(WindowType::stationList), "Tap closes station-list window");
         std::cout << "PASS raw-touch vehicle tabs, station tabs and window close buttons\n";
+        Windows::Construction::openWithFlags(0);
+        ticks(engine);
+        auto* classicBuild = WindowManager::find(WindowType::construction);
+        if (!classicBuild->isDisabled(Windows::Construction::Common::widx::tab_signal))
+        {
+            tap(engine, touch, WindowType::construction, WidgetId("tab_signal"));
+            classicBuild = WindowManager::find(WindowType::construction);
+            for (const auto& widget : classicBuild->widgets)
+            {
+                if (widget.id == WidgetId("auto_mode"))
+                {
+                    check(widget.height() >= 40, "Classic auto signal checkbox has a larger touch target");
+                }
+                if (widget.type == WidgetType::tab && !widget.hidden)
+                {
+                    check(widget.right < classicBuild->width - 48, "Classic construction tabs stay clear of the enlarged close button");
+                }
+            }
+            screenshot(user / "classic-auto-signal.png");
+        }
+        tap(engine, touch, WindowType::construction, WidgetId("close_button"));
 
         tap(engine, touch, WindowType::topToolbar, WidgetId("loadsave_menu"));
         check(Input::state() == Input::State::dropdownActive && !WindowManager::find(WindowType::fileBrowserPrompt), "First toolbar tap must not activate default Save");
@@ -716,6 +923,10 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         {
             tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_pause"));
         }
+        tap(engine, touch, WindowType::topToolbar, WidgetId("cheats_menu"));
+        check(WindowManager::find(WindowType::dropdown) != nullptr, "Mobile gear opens the native cheats and sandbox menu");
+        screenshot(user / "mobile-gear-menu.png");
+        Input::cancelTouchPointer();
         tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_settings"));
         check(WindowManager::find(WindowType::options) != nullptr, "Mobile Settings action opens Options");
         tap(engine, touch, WindowType::options, WidgetId("close_button"));
@@ -969,6 +1180,22 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         tap(engine, touch, WindowType::buildVehicle, WidgetId("mobile_shop_view"));
         check(!WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::vehicle), "View vehicle navigates to full train details");
         screenshot(user / "mobile-purchased-vehicle-details.png");
+        for (const auto* tab : { "tabMain", "tabDetails", "tabCargo", "tabFinances", "tabRoute" })
+        {
+            tap(engine, touch, WindowType::vehicle, WidgetId(tab));
+            auto* viewer = WindowManager::find(WindowType::vehicle);
+            for (const auto& widget : viewer->widgets)
+            {
+                if (!widget.hidden && (widget.type == WidgetType::button || widget.type == WidgetType::buttonWithImage))
+                {
+                    check(widget.top >= 0 && widget.bottom < viewer->height && widget.left >= 0 && widget.right < viewer->width, "Every owned-vehicle action fits its mobile panel");
+                }
+            }
+            screenshot(user / (std::string("vehicle-") + tab + ".png"));
+        }
+        tap(engine, touch, WindowType::vehicle, WidgetId("tabDetails"));
+        cloneChecks(engine, touch, trainId, user);
+
         WindowManager::closeAllFloatingWindows();
         Windows::VehicleList::open(CompanyManager::getControllingId(), VehicleType::train);
         ticks(engine);
@@ -1030,4 +1257,219 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         throw;
     }
     touch.detach();
+}
+
+void runEditorTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    App::GameTouch touch;
+    touch.attach(window);
+    Windows::LandscapeGeneration::open();
+    ticks(engine);
+    auto* landscape = WindowManager::find(WindowType::landscapeGeneration);
+    check(landscape != nullptr, "Terrain controls opened");
+    const auto originalYear = Scenario::getOptions().scenarioStartYear;
+    // Freeze simulation so farm maintenance and seasonal updates cannot be
+    // mistaken for an input command changing map data.
+    const bool wasPlayerPaused = (SceneManager::getPauseFlags() & PauseFlags::player) != PauseFlags::none;
+    SceneManager::setPauseFlag(PauseFlags::player);
+    const auto originalTransport = transportCount();
+    const auto terrainHash = [] {
+        std::vector<std::array<int, 9>> result;
+        for (int16_t y = 0; y < World::kMapRows; ++y)
+        {
+            for (int16_t x = 0; x < World::kMapColumns; ++x)
+            {
+                for (const auto& element : World::TileManager::get(World::TilePos2{ x, y }))
+                {
+                    if (element.isGhost())
+                    {
+                        continue;
+                    }
+                    std::array<int, 9> record{ x, y, static_cast<int>(element.type()), element.baseZ(), element.clearZ(), element.occupiedQuarter(), 0, 0, 0 };
+                    if (const auto* surface = element.as<World::SurfaceElement>())
+                    {
+                        record[6] = surface->slope();
+                        record[7] = surface->water();
+                        record[8] = surface->terrain();
+                    }
+                    result.push_back(record);
+                }
+            }
+        }
+        return result;
+    };
+    const auto originalTerrain = terrainHash();
+    const auto traceTerrain = [&](const char* phase) {
+        const auto after = terrainHash();
+        if (after == originalTerrain)
+        {
+            return;
+        }
+        std::cout << "CHECK geometry phase=" << phase << " sizes=" << originalTerrain.size() << ',' << after.size() << '\n';
+        for (size_t i = 0, shown = 0; i < std::min(after.size(), originalTerrain.size()) && shown < 5; ++i)
+        {
+            if (after[i] != originalTerrain[i])
+            {
+                std::cout << "before";
+                for (const auto value : originalTerrain[i])
+                {
+                    std::cout << ' ' << value;
+                }
+                std::cout << " after";
+                for (const auto value : after[i])
+                {
+                    std::cout << ' ' << value;
+                }
+                std::cout << '\n';
+                ++shown;
+            }
+        }
+    };
+    tap(engine, touch, WindowType::landscapeGeneration, WidgetId("start_year"));
+    check(WindowManager::find(WindowType::textInput) != nullptr, "Numeric field opens text input");
+    check(SDL_TextInputActive(window), "Numeric field starts the software keyboard");
+    auto replaceText = [&](const char* value) {
+        for (int i = 0; i < 16; ++i)
+        {
+            SDL_Event event{};
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.key = SDLK_BACKSPACE;
+            Input::processEvent(event);
+        }
+        SDL_Event event{};
+        event.type = SDL_EVENT_TEXT_INPUT;
+        event.text.text = value;
+        Input::processEvent(event);
+        ticks(engine);
+    };
+    traceTerrain("opened");
+    replaceText("1947");
+    traceTerrain("typed valid");
+    tap(engine, touch, WindowType::textInput, WidgetId("ok"));
+    check(!WindowManager::find(WindowType::textInput), "Valid number commits and closes");
+    check(Scenario::getOptions().scenarioStartYear == 1947, "Typed year reaches native editor setting");
+    traceTerrain("committed valid");
+    tap(engine, touch, WindowType::landscapeGeneration, WidgetId("start_year"));
+    replaceText("999999");
+    tap(engine, touch, WindowType::textInput, WidgetId("ok"));
+    check(WindowManager::find(WindowType::textInput) != nullptr, "Out of range year stays editable");
+    check(Scenario::getOptions().scenarioStartYear == 1947, "Rejected year restores original value");
+    tap(engine, touch, WindowType::textInput, WidgetId("close"));
+    check(transportCount() == originalTransport, "Typing cannot change terrain or construction");
+    traceTerrain("rejected invalid");
+    check(terrainHash() == originalTerrain, "Numeric text entry preserves terrain heights, slopes, water, materials and element placement");
+    screenshot(user / "editor-large-controls.png");
+    for (const auto* tab : { "tab_land", "tab_water", "tab_forests", "tab_towns", "tab_industries", "tab_options" })
+    {
+        tap(engine, touch, WindowType::landscapeGeneration, WidgetId(tab));
+        landscape = WindowManager::find(WindowType::landscapeGeneration);
+        check(landscape->height <= Ui::height() - 64, "Editor panel stays above navigation");
+        screenshot(user / (std::string("editor-") + tab + ".png"));
+    }
+    tap(engine, touch, WindowType::landscapeGeneration, WidgetId("tab_forests"));
+    const auto minAltitude = Scenario::getOptions().minAltitudeForTrees;
+    const auto maxAltitude = Scenario::getOptions().maxAltitudeForTrees;
+    tap(engine, touch, WindowType::landscapeGeneration, WidgetId("min_altitude_for_trees"));
+    replaceText("99999");
+    tap(engine, touch, WindowType::textInput, WidgetId("ok"));
+    check(Scenario::getOptions().minAltitudeForTrees == minAltitude && Scenario::getOptions().maxAltitudeForTrees == maxAltitude, "Rejected numeric input restores linked bounds too");
+    tap(engine, touch, WindowType::textInput, WidgetId("close"));
+    Scenario::getOptions().scenarioStartYear = originalYear;
+    if (!wasPlayerPaused)
+    {
+        SceneManager::unsetPauseFlag(PauseFlags::player);
+    }
+    std::cout << "PASS editor numeric keyboard, valid and invalid year, cancel and terrain integrity\n";
+    // Saving uses a long writable path, representative of the app's iOS container.
+    auto& options = Scenario::getOptions();
+    std::snprintf(options.scenarioName, sizeof(options.scenarioName), "%s", "Touch editor save");
+    ModalFeed cancelFeed{ &touch, window, false };
+    Input::setTouchInputHook(ModalFeed::pump, &cancelFeed);
+    check(!Game::saveScenarioOpen(), "Cancel scenario save returns without hanging");
+    Input::setTouchInputHook(nullptr, nullptr);
+    ModalFeed saveFeed{ &touch, window, true };
+    Input::setTouchInputHook(ModalFeed::pump, &saveFeed);
+    EditorController::goToNextStep();
+    check(EditorController::getCurrentStep() == EditorController::Step::scenarioOptions, "Reach scenario options");
+    EditorController::goToNextStep();
+    Input::setTouchInputHook(nullptr, nullptr);
+    ticks(engine, 4);
+    check(fs::is_regular_file(user / "Scenarios" / "Touch editor save.SC5"), "Editor exports actual SC5 to user scenarios");
+    check(fs::is_regular_file(ScenarioManager::getScenarioPath("custom__Touch editor save.SC5")), "Saved scenario is discoverable");
+    check(!WindowManager::find(WindowType::fileBrowserPrompt), "Scenario save closes modal");
+    std::cout << "PASS scenario save and cancel through touch, writable SC5 and catalogue resolution\n";
+    touch.detach();
+}
+
+void runObjectTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    App::GameTouch touch;
+    touch.attach(window);
+    tap(engine, touch, WindowType::objectSelection, WidgetId("filterDropdown"));
+    queueTap(touch, row(1));
+    ticks(engine);
+    tap(engine, touch, WindowType::objectSelection, WidgetId("primaryTab9"));
+    auto* selectionWindow = WindowManager::find(WindowType::objectSelection);
+    const auto before = ObjectManager::getCurrentSelectionList().objectFlags;
+    auto point = widgetPoint(WindowType::objectSelection, WidgetId("scrollview"));
+    for (const auto& widget : selectionWindow->widgets)
+    {
+        if (widget.id == WidgetId("scrollview"))
+        {
+            point.y = selectionWindow->y + widget.top + 20;
+        }
+    }
+    const auto firstY = point.y;
+    bool optional = false;
+    for (int i = 0; i < 10; ++i)
+    {
+        point.y = firstY + i * 40;
+        queueTap(touch, point);
+        ticks(engine);
+        const auto index = selectionWindow->rowHover;
+        if (index >= 0 && (ObjectManager::getCurrentSelectionList().objectFlags[index] & ObjectManager::SelectedObjectsFlags::selected) == ObjectManager::SelectedObjectsFlags::none)
+        {
+            optional = true;
+            break;
+        }
+    }
+    check(optional, "Optional bridge is available for toggle test");
+    const auto selected = selectionWindow->rowHover;
+    check(selected >= 0, "Touch selects asset info");
+    check(ObjectManager::getCurrentSelectionList().objectFlags == before, "Asset selection only previews, never toggles");
+    const auto initial = ObjectManager::getCurrentSelectionList().objectFlags[selected];
+    screenshot(user / "object-before-toggle.png");
+    tap(engine, touch, WindowType::objectSelection, WidgetId("touch_toggle_asset"));
+    std::cout << "CHECK asset tab=" << selectionWindow->currentTab << " name=" << ObjectManager::getObjectInIndex(selected)._name << " initial=" << int(initial) << " after=" << int(ObjectManager::getCurrentSelectionList().objectFlags[selected]) << " error=" << GameCommands::getErrorText() << '\n';
+    screenshot(user / "object-after-toggle.png");
+    check(ObjectManager::getCurrentSelectionList().objectFlags[selected] != initial, "Dedicated button toggles selected asset");
+    tap(engine, touch, WindowType::objectSelection, WidgetId("touch_toggle_asset"));
+    check(ObjectManager::getCurrentSelectionList().objectFlags == before, "Second toggle restores asset selection");
+    finger(touch, SDL_EVENT_FINGER_DOWN, point);
+    finger(touch, SDL_EVENT_FINGER_MOTION, { point.x, point.y + 70 });
+    finger(touch, SDL_EVENT_FINGER_UP, { point.x, point.y + 70 });
+    ticks(engine);
+    check(ObjectManager::getCurrentSelectionList().objectFlags == before, "Scrolling cannot change enabled assets");
+    screenshot(user / "object-preview-toggle.png");
+    tap(engine, touch, WindowType::objectSelection, WidgetId("primaryTab1"));
+    touch.detach();
+    std::cout << "PASS asset preview, explicit toggle and drag scrolling\n";
+}
+
+void runCloneTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, OpenLoco::EntityId trainId, const fs::path& user)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    Config::get().uiProfile = Config::UiProfile::mobile;
+    App::GameTouch touch;
+    touch.attach(window);
+    Windows::Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(trainId));
+    ticks(engine);
+    cloneChecks(engine, touch, trainId, user);
+    touch.detach();
+    WindowManager::closeAllFloatingWindows();
 }

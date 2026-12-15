@@ -7,6 +7,7 @@
 #include "Localisation/StringIds.h"
 #include "OpenLoco.h"
 #include "Ui.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/Widget.h"
 #include "Ui/Widgets/ButtonWidget.h"
 #include "Ui/Widgets/CaptionWidget.h"
@@ -78,6 +79,8 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
         window->flags |= Ui::WindowFlags::transparent;
 
         _result = false;
+        window->callPrepareDraw();
+        window->invalidate();
 
         auto originalModal = WindowManager::getCurrentModalType();
         WindowManager::setCurrentModalType(WindowType::confirmationPrompt);
@@ -153,7 +156,14 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
         args.push(StringIds::buffer_2039);
 
         auto origin = Ui::Point(self.width / 2, 41);
-        tr.drawStringCentredWrapped(origin, self.width, Colour::black, StringIds::wcolour2_stringid, args);
+        if (Ui::isTouchInputEnabled())
+        {
+            MobileTheme::wrappedText(drawingCtx, { 12, 48 }, self.width - 24, 60, StringIds::wcolour2_stringid, args);
+        }
+        else
+        {
+            tr.drawStringCentredWrapped(origin, self.width, Colour::black, StringIds::wcolour2_stringid, args);
+        }
     }
 
     static constexpr WindowEventList kEvents = {

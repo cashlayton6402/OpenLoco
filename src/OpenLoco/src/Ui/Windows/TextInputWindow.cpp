@@ -1,3 +1,4 @@
+#include "GameState.h"
 #include "Graphics/Colour.h"
 #include "Graphics/ImageIds.h"
 #include "Graphics/RenderTarget.h"
@@ -8,6 +9,8 @@
 #include "Localisation/StringIds.h"
 #include "Objects/InterfaceSkinObject.h"
 #include "Objects/ObjectManager.h"
+#include "Scenario/ScenarioOptions.h"
+#include "Ui.h"
 #include "Ui/TextInput.h"
 #include "Ui/Widget.h"
 #include "Ui/Widgets/ButtonWidget.h"
@@ -19,6 +22,8 @@
 #include "Ui/Widgets/TextBoxWidget.h"
 #include "Ui/WindowManager.h"
 #include "World/CompanyManager.h"
+#include <charconv>
+#include <optional>
 
 #include <SDL3/SDL_keycode.h>
 
@@ -33,6 +38,105 @@ namespace OpenLoco::Ui::Windows::TextInput
     static StringId _message;
 
     static Ui::TextInput::InputSession inputSession;
+    static bool _editingStepper = false;
+
+    static std::optional<int64_t> stepperValue(Window& caller, WidgetIndex_t index)
+    {
+        caller.callPrepareDraw();
+        char buffer[256]{};
+        const auto& widget = caller.widgets[index];
+        StringManager::formatString(buffer, sizeof(buffer), widget.text, FormatArgumentsView(widget.textArgs));
+        std::string digits;
+        bool started = false;
+        for (const char ch : std::string_view(buffer))
+        {
+            if ((ch >= '0' && ch <= '9') || (!started && ch == '-'))
+            {
+                digits += ch;
+                started = true;
+            }
+            else if (started && ch != ',' && ch != ' ')
+            {
+                break;
+            }
+        }
+        int64_t value = 0;
+        const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+        if (parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size())
+        {
+            return std::nullopt;
+        }
+        return value;
+    }
+
+    bool tryOpenStepperInput(Window& caller, WidgetIndex_t index)
+    {
+        const bool editableSettings = caller.type == WindowType::landscapeGeneration || caller.type == WindowType::scenarioOptions || caller.type == WindowType::construction || caller.type == WindowType::terraform;
+        if (!editableSettings || !Ui::isTouchInputEnabled() || index < 0 || static_cast<size_t>(index + 2) >= caller.widgets.size())
+        {
+            return false;
+        }
+        const auto& valueWidget = caller.widgets[index];
+        if (caller.isDisabled(index) || valueWidget.hidden || valueWidget.type != WidgetType::textbox || caller.widgets[index + 1].text != StringIds::stepper_minus
+            || caller.widgets[index + 2].text != StringIds::stepper_plus)
+        {
+            return false;
+        }
+        const auto value = stepperValue(caller, index);
+        if (!value)
+        {
+            return false;
+        }
+        openTextInput(caller, StringIds::touch_enter_number, StringIds::empty, StringIds::empty, index, {}, 16);
+        inputSession = Ui::TextInput::InputSession(std::to_string(*value), 16);
+        _editingStepper = true;
+        return true;
+    }
+
+    static bool commitStepper(Window& caller, int64_t target)
+    {
+        const auto original = stepperValue(caller, _callingWidget);
+        if (!original)
+        {
+            return false;
+        }
+        const bool editor = caller.type == WindowType::landscapeGeneration || caller.type == WindowType::scenarioOptions;
+        const auto options = editor ? std::make_optional(Scenario::getOptions()) : std::nullopt;
+        const auto seaLevel = getGameState().seaLevel;
+        auto apply = [&](int64_t goal) {
+            for (int i = 0; i < 4096; ++i)
+            {
+                const auto before = stepperValue(caller, _callingWidget);
+                if (!before || *before == goal)
+                {
+                    return before.has_value();
+                }
+                const auto button = _callingWidget + (*before > goal ? 1 : 2);
+                caller.callOnMouseDown(button, caller.widgets[button].id);
+                const auto after = stepperValue(caller, _callingWidget);
+                if (!after || *after == *before || (*before < goal && *after > goal) || (*before > goal && *after < goal))
+                {
+                    return after == goal;
+                }
+            }
+            return false;
+        };
+        if (apply(target))
+        {
+            return true;
+        }
+        if (options)
+        {
+            Scenario::getOptions() = *options;
+            getGameState().seaLevel = seaLevel;
+            caller.invalidate();
+        }
+        else
+        {
+            apply(*original);
+        }
+        return false;
+    }
 
     enum widx
     {
@@ -78,6 +182,7 @@ namespace OpenLoco::Ui::Windows::TextInput
      */
     void openTextInput(Ui::Window& caller, StringId title, StringId message, StringId value, int callingWidget, FormatArgumentsView valueArgs, uint32_t inputSize)
     {
+        _editingStepper = false;
         _title = title;
         _message = message;
 
@@ -133,6 +238,8 @@ namespace OpenLoco::Ui::Windows::TextInput
             window->widgets[widx::title].styleData = enumValue(Widgets::Caption::Style::colourText);
         }
 
+        window->callPrepareDraw();
+        window->invalidate();
         // Focus the textbox element
         Input::setFocus(window->type, window->number, widx::input);
     }
@@ -267,7 +374,22 @@ namespace OpenLoco::Ui::Windows::TextInput
                 auto caller = WindowManager::find(_callingWindowType, _callingWindowNumber);
                 if (caller != nullptr)
                 {
-                    caller->callTextInput(_callingWidget, caller->widgets[_callingWidget].id, inputSession.buffer.c_str());
+                    if (_editingStepper)
+                    {
+                        int64_t value = 0;
+                        const auto& buffer = inputSession.buffer;
+                        const auto parsed = std::from_chars(buffer.data(), buffer.data() + buffer.size(), value);
+                        if (parsed.ec != std::errc{} || parsed.ptr != buffer.data() + buffer.size() || !commitStepper(*caller, value))
+                        {
+                            _title = StringIds::touch_invalid_number;
+                            window.invalidate();
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        caller->callTextInput(_callingWidget, caller->widgets[_callingWidget].id, inputSession.buffer.c_str());
+                    }
                 }
                 WindowManager::close(&window);
                 break;

@@ -443,13 +443,13 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
         };
 
         drawSeparator(self.widgets[widx::single_direction].bottom + 9);
-        drawSeparator(kHeight - 12 - 9);
+        drawSeparator((Ui::isTouchInputEnabled() ? self.height : kHeight) - 12 - 9);
 
         if (cState.signalCost != GameCommands::kFailure && cState.signalCost != 0)
         {
             FormatArguments args{};
             args.push<uint32_t>(cState.signalCost);
-            auto point = Point(kWidth / 2, kHeight - kSpacing - 12); // drawn at the bottom of the window, centered
+            auto point = Point(self.width / 2, (Ui::isTouchInputEnabled() ? self.height : kHeight) - kSpacing - 12); // drawn at the bottom of the window, centered
             tr.drawStringCentred(point, Colour::black, StringIds::build_cost, args);
         }
     }

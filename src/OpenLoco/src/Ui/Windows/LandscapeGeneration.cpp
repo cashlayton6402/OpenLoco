@@ -44,7 +44,7 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
     static constexpr Ui::Size kWindowSize = { 366, 217 };
     static constexpr Ui::Size kLandTabSize = { 366, 252 };
 
-    static constexpr uint8_t kRowHeight = 22; // CJK: 22
+    static int rowHeight() { return Ui::isTouchInputEnabled() ? 44 : 22; }
 
     static constexpr size_t kMaxLandObjects = ObjectManager::getMaxObjects(ObjectType::land);
 
@@ -657,9 +657,9 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
             uint16_t yPos = 0;
             for (uint16_t i = 0; i < kMaxLandObjects; i++)
             {
-                if (yPos + kRowHeight < rt.y)
+                if (yPos + rowHeight() < rt.y)
                 {
-                    yPos += kRowHeight;
+                    yPos += rowHeight();
                     continue;
                 }
                 else if (yPos > rt.y + rt.height)
@@ -686,7 +686,7 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
                 }
 
                 // Draw rectangle.
-                drawingCtx.fillRectInset(kLandDropdownLeft, yPos + 5, kLandDropdownRight, yPos + 16, window.getColour(WindowColour::secondary), Gfx::RectInsetFlags::borderInset | Gfx::RectInsetFlags::fillDarker);
+                drawingCtx.fillRectInset(kLandDropdownLeft, yPos + 5, kLandDropdownRight, yPos + (Ui::isTouchInputEnabled() ? 40 : 16), window.getColour(WindowColour::secondary), Gfx::RectInsetFlags::borderInset | Gfx::RectInsetFlags::fillDarker);
 
                 // Draw current distribution setting.
                 {
@@ -699,7 +699,7 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
 
                 // Draw rectangle (knob).
                 const Gfx::RectInsetFlags flags = window.rowHover == i ? Gfx::RectInsetFlags::borderInset | Gfx::RectInsetFlags::fillDarker : Gfx::RectInsetFlags::none;
-                drawingCtx.fillRectInset(kLandDropdownRight - 11, yPos + 6, kLandDropdownRight - 1, yPos + 15, window.getColour(WindowColour::secondary), flags);
+                drawingCtx.fillRectInset(kLandDropdownRight - (Ui::isTouchInputEnabled() ? 43 : 11), yPos + 6, kLandDropdownRight - 1, yPos + (Ui::isTouchInputEnabled() ? 39 : 15), window.getColour(WindowColour::secondary), flags);
 
                 // Draw triangle (knob).
                 {
@@ -707,7 +707,7 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
                     tr.drawStringLeft(point, Colour::black, StringIds::dropdown);
                 }
 
-                yPos += kRowHeight;
+                yPos += rowHeight();
             }
         }
 
@@ -724,7 +724,7 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
                     continue;
                 }
 
-                scrollHeight += kRowHeight;
+                scrollHeight += rowHeight();
             }
         }
 
@@ -836,7 +836,7 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
                     continue;
                 }
 
-                yPos -= kRowHeight;
+                yPos -= rowHeight();
                 if (yPos < 0)
                 {
                     return i;
@@ -861,7 +861,7 @@ namespace OpenLoco::Ui::Windows::LandscapeGeneration
 
             const Widget& target = window.widgets[widx::scrollview];
             const int16_t dropdownX = window.x + target.left + kLandDropdownLeft + 1;
-            const int16_t dropdownY = window.y + target.top + 6 + landIndex * kRowHeight - window.scrollAreas[0].contentOffsetY;
+            const int16_t dropdownY = window.y + target.top + 6 + landIndex * rowHeight() - window.scrollAreas[0].contentOffsetY;
             Dropdown::show(dropdownX, dropdownY, kLandDropdownWidth - 2, 12, window.getColour(WindowColour::secondary), std::size(landDistributionLabelIds), 0x80);
 
             for (size_t i = 0; i < std::size(landDistributionLabelIds); i++)

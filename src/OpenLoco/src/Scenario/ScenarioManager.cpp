@@ -169,6 +169,18 @@ namespace OpenLoco::ScenarioManager
                 }
             }
         }
+        const auto custom = Platform::getUserDirectory() / "Scenarios";
+        if (fs::exists(custom))
+        {
+            for (const auto& file : fs::directory_iterator(custom))
+            {
+                const auto key = "custom__" + file.path().filename().u8string();
+                if (file.is_regular_file() && !file.is_symlink() && Utility::iequals(file.path().extension().u8string(), ".sc5") && key.size() < sizeof(ScenarioIndexEntry::filename))
+                {
+                    result.push_back({ file, key });
+                }
+            }
+        }
         const auto mods = Platform::getUserDirectory() / "Mods";
         if (fs::exists(mods))
         {

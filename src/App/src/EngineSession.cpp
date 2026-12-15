@@ -36,7 +36,6 @@ namespace OpenLoco::App
             // older config text contains a stale desktop or external picker URL.
             config.lastSavePath.clear();
             config.lastLandscapePath.clear();
-            config.scaleFactor = 1.0f;
             config.edgeScrolling = false;
             config.exportObjectsWithSaves = false;
             config.network.enabled = false;

@@ -1,6 +1,7 @@
 #include "Ui/Widgets/CheckboxWidget.h"
 #include "Graphics/Colour.h"
 #include "Graphics/TextRenderer.h"
+#include "Ui.h"
 #include "Ui/Window.h"
 
 namespace OpenLoco::Ui::Widgets
@@ -60,6 +61,27 @@ namespace OpenLoco::Ui::Widgets
 
     void Checkbox::draw(Gfx::DrawingContext& drawingCtx, const Widget& widget, const WidgetState& widgetState)
     {
+        if (Ui::isTouchInputEnabled() && widget.height() >= 32)
+        {
+            const int side = std::min<int>(32, widget.height() - 4);
+            const int y = (widget.height() - side) / 2;
+            drawingCtx.fillRectInset({ 0, y }, { static_cast<uint16_t>(side), static_cast<uint16_t>(side) }, widgetState.colour, widgetState.flags | Gfx::RectInsetFlags::borderInset | Gfx::RectInsetFlags::fillDarker);
+            if (widgetState.activated)
+            {
+                const auto ink = Colours::getShade(widgetState.disabled ? Colour::grey : Colour::black, 7);
+                for (int i = 0; i < 7; ++i)
+                {
+                    drawingCtx.fillRect(5 + i, y + 14 + i, 7 + i, y + 16 + i, ink, Gfx::RectFlags::none);
+                }
+                for (int i = 0; i < 13; ++i)
+                {
+                    drawingCtx.fillRect(11 + i, y + 20 - i, 13 + i, y + 22 - i, ink, Gfx::RectFlags::none);
+                }
+            }
+            auto tr = Gfx::TextRenderer(drawingCtx);
+            tr.drawStringLeftClipped({ side + 8, (widget.height() - 10) / 2 }, widget.width() - side - 8, widgetState.colour.opaque(), widget.text, FormatArguments(widget.textArgs));
+            return;
+        }
         drawCheckBox(drawingCtx, widget, widgetState);
         drawLabel(drawingCtx, widget, widgetState);
     }

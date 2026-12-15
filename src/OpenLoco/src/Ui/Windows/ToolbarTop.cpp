@@ -1958,7 +1958,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
             {
                 return;
             }
-            MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, image, widget.width() - 6, widget.height() - 6, index == widx::stations_menu || index == widx::port_menu || index == widx::terraform_menu);
+            MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, image, widget.width() - 6, widget.height() - 6, index == widx::stations_menu || index == widx::port_menu || index == widx::terraform_menu || index == widx::mobile_terrain_land);
         };
         for (size_t i = 0; i < self.widgets.size(); ++i)
         {
@@ -2001,7 +2001,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
 
         const auto& profile = self.widgets[widx::mobile_profile];
         const auto* competitor = ObjectManager::get<CompetitorObject>(company->competitorId);
-        MobileTheme::sprite(ctx, { profile.midX(), profile.midY() }, Gfx::recolour(competitor->images[enumValue(company->ownerEmotion)], companyColour));
+        MobileTheme::sprite(ctx, { profile.midX(), profile.midY() }, Gfx::recolour(competitor->images[enumValue(company->ownerEmotion)] + 1, companyColour));
 
         const auto& status = self.widgets[widx::mobile_status];
         const int nameWidth = status.width() * 44 / 100;
@@ -2043,6 +2043,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         const auto& speed = self.widgets[widx::mobile_speed];
         tr.drawStringCentred({ speed.midX(), 16 }, Colour::yellow, StringIds::buffer_2039);
 
+        icon(widx::cheats_menu, skin->img + InterfaceSkin::ImageIds::toolbar_cogwheels);
         icon(widx::mobile_airports, skin->img + InterfaceSkin::ImageIds::toolbar_menu_airport);
         icon(widx::mobile_ports, skin->img + InterfaceSkin::ImageIds::toolbar_menu_ship_port);
         icon(widx::mobile_industries, skin->img + InterfaceSkin::ImageIds::toolbar_menu_industries);
@@ -2217,7 +2218,15 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         _zoomTicks++;
         if (Ui::isMobileUi())
         {
-            self.invalidate();
+            // The mobile toolbar spans the screen. Only its visible controls
+            // change on a tick; invalidating the whole window repaints the map.
+            for (size_t i = 0; i < self.widgets.size(); ++i)
+            {
+                if (!self.widgets[i].hidden)
+                {
+                    WindowManager::invalidateWidget(self.type, self.number, static_cast<WidgetIndex_t>(i));
+                }
+            }
         }
     }
 
@@ -2483,8 +2492,8 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
             }
             if (SceneManager::isPaused() && !hasFloatingPanel())
             {
-                int menuY = self.height - 320;
-                for (auto index : { widx::view_menu, widx::audio_menu, widx::mobile_settings, widx::loadsave_menu })
+                int menuY = self.height - 380;
+                for (auto index : { widx::cheats_menu, widx::view_menu, widx::audio_menu, widx::mobile_settings, widx::loadsave_menu })
                 {
                     place(index, self.width - 80, menuY, 80, 56);
                     menuY += 60;

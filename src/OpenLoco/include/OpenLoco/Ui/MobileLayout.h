@@ -11,6 +11,7 @@ namespace OpenLoco::Ui
     namespace MobileLayout
     {
         void prepare(Window& window);
+        void prepareTouch(Window& window);
         bool draw(Window& window, Gfx::DrawingContext& ctx);
         bool drawScroll(Window& window, Gfx::DrawingContext& ctx, uint32_t index);
         bool mouseUp(Window& window, WidgetIndex_t index, WidgetId id);

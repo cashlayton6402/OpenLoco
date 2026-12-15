@@ -229,9 +229,24 @@ namespace OpenLoco::Input
             return;
         }
 
-        uint32_t index = _keyQueueLastWrite;
         auto unsignedText = reinterpret_cast<const uint8_t*>(text);
-        _keyQueue[index].charCode = convertUnicodeToLoco(readCodePoint(&unsignedText));
+        while (*unsignedText != 0)
+        {
+            const auto character = convertUnicodeToLoco(readCodePoint(&unsignedText));
+            // Hardware keyboards send a key event followed by text. UIKit may
+            // send text alone (including several characters from paste or IME).
+            // Only pair with an unread key that has not received text yet.
+            if (_keyQueueReadIndex == _keyQueueWriteIndex || _keyQueue[_keyQueueLastWrite].charCode != 0)
+            {
+                const auto previous = _keyQueueWriteIndex;
+                enqueueKey(SDLK_UNKNOWN);
+                if (_keyQueueWriteIndex == previous)
+                {
+                    return;
+                }
+            }
+            _keyQueue[_keyQueueLastWrite].charCode = character;
+        }
     }
 
     // 0x00407028

@@ -2264,6 +2264,12 @@ namespace OpenLoco::StringIds
     constexpr StringId temporary_object_load_str_15 = 8207;
     constexpr StringId object_strings_begin = 8208;
 
+    constexpr StringId touch_clone_price = 2547;
+    constexpr StringId touch_close = 2544;
+    constexpr StringId touch_filters = 2545;
+    constexpr StringId touch_toggle_asset = 2546;
+    constexpr StringId touch_enter_number = 2542;
+    constexpr StringId touch_invalid_number = 2543;
     constexpr StringId mobile_new_vehicle = 2540;
     constexpr StringId mobile_view_vehicle = 2541;
 

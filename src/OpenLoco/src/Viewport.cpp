@@ -23,6 +23,7 @@
 #include "World/StationManager.h"
 #include "World/TownManager.h"
 
+#include <OpenLoco/Core/ParallelFor.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -79,14 +80,18 @@ namespace OpenLoco::Ui
         paint(drawingCtx, sample.getUiRect());
         drawingCtx.popRenderTarget();
         *this = saved;
+        std::vector<int> sourceX(rect.width());
+        for (int px = rect.left(); px < rect.right(); ++px)
+        {
+            sourceX[px - rect.left()] = std::clamp(x + static_cast<int>(std::floor((px - x) * scale)) - left, 0, sampleWidth - 1);
+        }
         for (int py = rect.top(); py < rect.bottom(); ++py)
         {
             auto* dest = rt.bits + (py - rt.y) * (rt.width + rt.pitch) + rect.left() - rt.x;
             const int sy = std::clamp(y + static_cast<int>(std::floor((py - y) * scale)) - top, 0, sampleHeight - 1);
             for (int px = rect.left(); px < rect.right(); ++px)
             {
-                const int sx = std::clamp(x + static_cast<int>(std::floor((px - x) * scale)) - left, 0, sampleWidth - 1);
-                *dest++ = pixels[static_cast<size_t>(sy) * sampleWidth + sx];
+                *dest++ = pixels[static_cast<size_t>(sy) * sampleWidth + sourceX[px - rect.left()]];
             }
         }
     }
@@ -251,6 +256,16 @@ namespace OpenLoco::Ui
             sess.drawStringStructs(columnDrawingCtx);
             drawRoutingNumbers(columnDrawingCtx, zoom);
         };
+#if !OPENLOCO_PARALLEL_PAINTING
+        if (Ui::isTouchInputEnabled() && columns.size() >= 16)
+        {
+            // libc++ on iOS has no parallel execution-policy backend. Use a
+            // small persistent pool rather than painting the full map on one core.
+            static Core::ParallelFor workers(std::min<unsigned>(3, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 0));
+            workers.run(columns.size(), [&](size_t i) { renderColumn(columns[i]); });
+            return;
+        }
+#endif
 #if OPENLOCO_PARALLEL_PAINTING
         std::for_each(std::execution::par, columns.begin(), columns.end(), renderColumn);
 #else

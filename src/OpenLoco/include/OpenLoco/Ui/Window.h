@@ -167,6 +167,8 @@ namespace OpenLoco::Ui
         static constexpr size_t kMaxScrollAreas = 2;
 
         sfl::small_vector<Widget, 16> widgets;
+        std::vector<Widget> touchBaseWidgets;
+        Ui::Size touchBaseSize{};
         const WindowEventList* eventHandlers;
         uint64_t disabledWidgets = 0;
         uint64_t activatedWidgets = 0;
@@ -245,6 +247,7 @@ namespace OpenLoco::Ui
 
         void setWidgets(std::span<const Widget> newWidgets)
         {
+            touchBaseWidgets.clear();
             widgets.clear();
             widgets.insert(widgets.end(), newWidgets.begin(), newWidgets.end());
 

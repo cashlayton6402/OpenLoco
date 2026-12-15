@@ -70,7 +70,7 @@ using namespace OpenLoco::Diagnostics;
 
 namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
 {
-    static constexpr int kRowHeight = 12;
+    static int rowHeight() { return Ui::isTouchInputEnabled() ? 40 : 12; }
     static constexpr Ui::Size kWindowSizeMin = { 600, 398 };
     static constexpr Ui::Size kWindowSizeMax = { 2000, 2000 };
     static constexpr Ui::Point kObjectPreviewOffset = { 56, 56 };
@@ -648,6 +648,12 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
     // 0x004733AC
     static void prepareDraw(Ui::Window& self)
     {
+        if (Ui::isTouchInputEnabled())
+        {
+            self.width = std::min<int>(900, Ui::width() - 24);
+            self.height = std::min<int>(640, Ui::height() - 100);
+            onResize(self);
+        }
         self.activatedWidgets = (1 << widx::objectImage);
 
         self.widgets[widx::closeButton].hidden = false;
@@ -713,6 +719,55 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
         {
             self.widgets[widx::scrollview].top = 62;
             self.widgets[widx::scrollviewFrame].hidden = true;
+        }
+        if (Ui::isTouchInputEnabled())
+        {
+            self.width = std::min<int>(900, Ui::width() - 24);
+            self.height = std::min<int>(640, Ui::height() - 100);
+            self.x = (Ui::width() - self.width) / 2;
+            self.y = 16;
+            auto put = [&](int index, int x, int y, int width, int height) {
+                auto& widget = self.widgets[index];
+                widget.left = x;
+                widget.right = x + width - 1;
+                widget.top = y;
+                widget.bottom = y + height - 1;
+            };
+            int x = 4;
+            for (int i = 0; i < kMaxNumPrimaryTabs; ++i)
+            {
+                if (self.widgets[widx::primaryTab1 + i].hidden)
+                {
+                    continue;
+                }
+                put(widx::primaryTab1 + i, x, 34, 46, 44);
+                x += 48;
+            }
+            x = 4;
+            for (int i = 0; i < kMaxNumSecondaryTabs; ++i)
+            {
+                if (self.widgets[widx::secondaryTab1 + i].hidden)
+                {
+                    continue;
+                }
+                put(widx::secondaryTab1 + i, x, 82, 46, 44);
+                x += 48;
+            }
+            const int searchY = showSecondaryTabs ? 132 : 84;
+            put(widx::textInput, 8, searchY, self.width / 2 - 64, 44);
+            put(widx::clearButton, self.width / 2 - 50, searchY, 44, 44);
+            put(widx::filterLabel, self.width - 230, searchY, 220, 44);
+            put(widx::filterDropdown, self.width - 54, searchY, 44, 44);
+            put(widx::scrollview, 4, searchY + 50, self.width / 2 - 16, self.height - searchY - 108);
+            put(widx::objectImage, self.width * 3 / 4 - 57, searchY + 50, 114, 114);
+            const auto toggle = WidgetId("touch_toggle_asset");
+            auto found = std::find_if(self.widgets.begin(), self.widgets.end(), [&](const auto& widget) { return widget.id == toggle; });
+            if (found == self.widgets.end())
+            {
+                self.widgets.push_back(Widgets::Button(toggle, { 0, 0 }, { 200, 44 }, WindowColour::secondary, StringIds::touch_toggle_asset));
+            }
+            put(static_cast<int>(self.widgets.size() - 1), self.width / 2 + 8, self.height - 84, self.width / 2 - 16, 44);
+            self.widgets.back().hidden = self.rowHover == -1;
         }
     }
 
@@ -1000,7 +1055,7 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
         char* textBuffer = StringManager::getBufferString(StringIds::buffer_2039);
         strncpy(textBuffer, inputSession.buffer.c_str(), 256);
 
-        auto& widget = widgets[widx::textInput];
+        auto& widget = self.widgets[widx::textInput];
         if (!drawingCtx.pushClip(Ui::Rect(widget.left + 1, widget.top + 1, widget.width() - 2, widget.height() - 2)))
         {
             return;
@@ -1172,9 +1227,9 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
                 continue;
             }
 
-            if (y + kRowHeight < rt.y)
+            if (y + rowHeight() < rt.y)
             {
-                y += kRowHeight;
+                y += rowHeight();
                 continue;
             }
             else if (y > rt.y + rt.height)
@@ -1183,7 +1238,7 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
             }
 
             Gfx::RectInsetFlags flags = Gfx::RectInsetFlags::colourLight | Gfx::RectInsetFlags::fillDarker | Gfx::RectInsetFlags::borderInset;
-            drawingCtx.fillRectInset(2, y, 11, y + 10, self.getColour(WindowColour::secondary), flags);
+            drawingCtx.fillRectInset(2, y + (Ui::isTouchInputEnabled() ? 4 : 0), Ui::isTouchInputEnabled() ? 29 : 11, y + (Ui::isTouchInputEnabled() ? 31 : 10), self.getColour(WindowColour::secondary), flags);
 
             uint8_t textColour = ControlCodes::Colour::black;
 
@@ -1193,7 +1248,7 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
                 auto& hoverObject = ObjectManager::getObjectInIndex(self.rowHover)._header;
                 if (entry.object._header == hoverObject)
                 {
-                    drawingCtx.fillRect(0, y, self.width, y + kRowHeight - 1, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
+                    drawingCtx.fillRect(0, y, self.width, y + rowHeight() - 1, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
                     textColour = ControlCodes::windowColour2;
                 }
             }
@@ -1219,7 +1274,22 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
 
                 static constexpr char strCheckmark[] = "\xAC";
                 auto point = Point(x, y);
-                tr.drawString(point, checkColour, strCheckmark);
+                if (Ui::isTouchInputEnabled())
+                {
+                    const auto ink = Colours::getShade(Colour::black, 7);
+                    for (int i = 0; i < 6; ++i)
+                    {
+                        drawingCtx.fillRect(6 + i, y + 16 + i, 8 + i, y + 18 + i, ink, Gfx::RectFlags::none);
+                    }
+                    for (int i = 0; i < 12; ++i)
+                    {
+                        drawingCtx.fillRect(11 + i, y + 21 - i, 13 + i, y + 23 - i, ink, Gfx::RectFlags::none);
+                    }
+                }
+                else
+                {
+                    tr.drawString(point, checkColour, strCheckmark);
+                }
             }
 
             char buffer[512]{};
@@ -1227,9 +1297,9 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
             strncpy(&buffer[1], entry.object._name.c_str(), 510);
             tr.setCurrentFont(Gfx::Font::medium_bold);
 
-            auto point = Point(15, y);
+            auto point = Point(Ui::isTouchInputEnabled() ? 40 : 15, y + (Ui::isTouchInputEnabled() ? 14 : 0));
             tr.drawString(point, Colour::black, buffer);
-            y += kRowHeight;
+            y += rowHeight();
         }
     }
 
@@ -1368,9 +1438,19 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
         self.invalidate();
     }
 
+    static void toggleObject(Window& self, const ObjectManager::ObjIndexPair& objIndex);
+
     // 0x004737BA
     static void onMouseUp(Window& self, WidgetIndex_t widgetIndex, [[maybe_unused]] const WidgetId id)
     {
+        if (id == WidgetId("touch_toggle_asset"))
+        {
+            if (self.rowHover != -1)
+            {
+                toggleObject(self, { static_cast<int16_t>(self.rowHover), ObjectManager::getObjectInIndex(self.rowHover) });
+            }
+            return;
+        }
         switch (id)
         {
             case Widx::kCloseButton:
@@ -1528,7 +1608,7 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
     // 0x004738ED
     static void getScrollSize([[maybe_unused]] Window& self, [[maybe_unused]] uint32_t scrollIndex, [[maybe_unused]] int32_t& scrollWidth, int32_t& scrollHeight)
     {
-        scrollHeight = _numVisibleObjectsListed * kRowHeight;
+        scrollHeight = _numVisibleObjectsListed * rowHeight();
     }
 
     // 0x00473900
@@ -1549,7 +1629,7 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
                 continue;
             }
 
-            y -= kRowHeight;
+            y -= rowHeight();
             if (y < 0)
             {
                 return { static_cast<int16_t>(entry.index), entry.object };
@@ -1559,10 +1639,8 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
         return { ObjectManager::kNullObjectIndex, ObjectManager::ObjectIndexEntry{} };
     }
 
-    // 0x0047390A
-    static void onScrollMouseOver(Ui::Window& self, [[maybe_unused]] int16_t x, int16_t y, [[maybe_unused]] uint8_t scroll_index)
+    static void selectPreview(Window& self, const ObjectManager::ObjIndexPair& objIndex)
     {
-        auto objIndex = getObjectFromSelection(self, y);
 
         if (objIndex.index == self.rowHover || objIndex.index == ObjectManager::kNullObjectIndex)
         {
@@ -1570,24 +1648,42 @@ namespace OpenLoco::Ui::Windows::ObjectSelectionWindow
         }
 
         self.rowHover = objIndex.index;
-        self.object = reinterpret_cast<std::byte*>(&objIndex.object._header);
         ObjectManager::freeTemporaryObject();
 
         if (objIndex.index != ObjectManager::kNullObjectIndex)
         {
             ObjectManager::loadTemporaryObject(objIndex.object._header);
         }
-
+        self.object = reinterpret_cast<std::byte*>(ObjectManager::getTemporaryObject());
         self.invalidate();
+    }
+
+    static void onScrollMouseOver(Window& self, int16_t, int16_t y, uint8_t)
+    {
+        if (!Ui::isTouchInputEnabled())
+        {
+            selectPreview(self, getObjectFromSelection(self, y));
+        }
     }
 
     // 0x00473948
     static void onScrollMouseDown(Ui::Window& self, [[maybe_unused]] int16_t x, int16_t y, [[maybe_unused]] uint8_t scroll_index)
     {
-        auto objIndex = getObjectFromSelection(self, y);
+        const auto objIndex = getObjectFromSelection(self, y);
+        if (Ui::isTouchInputEnabled())
+        {
+            selectPreview(self, objIndex);
+        }
+        else
+        {
+            toggleObject(self, objIndex);
+        }
+    }
+
+    static void toggleObject(Window& self, const ObjectManager::ObjIndexPair& objIndex)
+    {
         auto index = objIndex.index;
         auto object = objIndex.object._header;
-
         if (index == ObjectManager::kNullObjectIndex)
         {
             return;

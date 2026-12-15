@@ -6,6 +6,7 @@
 #include "Input.h"
 #include "Localisation/FormatArguments.hpp"
 #include "Localisation/Formatting.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/ScrollView.h"
 #include "Ui/Window.h"
 
@@ -107,6 +108,12 @@ namespace OpenLoco::Ui
             return;
         }
 
+        if (Ui::isTouchInputEnabled() && widget.width() >= 44)
+        {
+            MobileTheme::button(drawingCtx, widget, isActivated);
+            MobileTheme::sprite(drawingCtx, { widget.midX(), widget.midY() }, imageId, widget.width() - 8, widget.height() - 8);
+            return;
+        }
         if (!drawingCtx.pushClip(Rect(widget.left, widget.top, widget.width(), widget.height())))
         {
             return;

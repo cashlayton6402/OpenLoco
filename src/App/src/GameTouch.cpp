@@ -206,6 +206,10 @@ namespace OpenLoco::App
                 {
                     return;
                 }
+                if (_target == Target::widget && Windows::TextInput::tryOpenStepperInput(*window, _widget))
+                {
+                    return;
+                }
                 pointer(action.point);
                 if (_target == Target::viewport && Input::hasFlag(Input::Flags::toolActive))
                 {

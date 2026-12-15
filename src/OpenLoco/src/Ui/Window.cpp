@@ -634,7 +634,7 @@ namespace OpenLoco::Ui
         const auto mapAnchor = vp->windowToViewport(anchor - position());
         const float total = std::clamp(vp->zoom.applyTo(1) * vp->smoothScale / ratio, 1.0f, static_cast<float>(1 << ZoomLevel::max));
         int level = 0;
-        while (level < ZoomLevel::max && (1 << level) < total)
+        while (level < ZoomLevel::max && (1 << (level + 1)) <= total)
         {
             ++level;
         }
@@ -935,6 +935,10 @@ namespace OpenLoco::Ui
                 continue;
             }
 
+            if (Ui::isTouchInputEnabled() && widget.text == StringIds::touch_close)
+            {
+                return widgetIndex;
+            }
             activeWidget = widgetIndex;
         }
 
@@ -1222,20 +1226,35 @@ namespace OpenLoco::Ui
 
     void Window::callPrepareDraw()
     {
-        if (eventHandlers->prepareDraw == nullptr)
+        const auto oldPosition = position();
+        const auto oldSize = size();
+        if (eventHandlers->prepareDraw != nullptr)
         {
-            return;
+            eventHandlers->prepareDraw(*this);
         }
-
-        eventHandlers->prepareDraw(*this);
         if (Ui::isMobileUi())
         {
             MobileLayout::prepare(*this);
+        }
+        if (Ui::isTouchInputEnabled())
+        {
+            MobileLayout::prepareTouch(*this);
+        }
+        if (oldPosition != position() || oldSize.width != width || oldSize.height != height)
+        {
+            Gfx::invalidateRegion(oldPosition.x, oldPosition.y, oldPosition.x + oldSize.width, oldPosition.y + oldSize.height);
+            invalidate();
         }
     }
 
     void Window::callDraw(Gfx::DrawingContext& ctx)
     {
+        if (Ui::isTouchInputEnabled() && type == WindowType::landscapeGeneration)
+        {
+            // The native frame artwork only fills a short header. Enlarged
+            // editor tabs need an opaque backdrop across the expanded gap too.
+            ctx.fillRect(0, 0, width - 1, height - 1, Colours::getShade(getColour(WindowColour::secondary).c(), 4), Gfx::RectFlags::none);
+        }
         if (Ui::isMobileUi() && MobileLayout::draw(*this, ctx))
         {
             return;
@@ -1312,6 +1331,17 @@ namespace OpenLoco::Ui
             if (widget.type == WidgetType::scrollview)
             {
                 scrollviewIndex++;
+            }
+        }
+
+        if (Ui::isTouchInputEnabled())
+        {
+            for (auto& widget : widgets)
+            {
+                if (widget.text == StringIds::touch_close)
+                {
+                    widget.draw(drawingCtx, this, pressedWidget, tool_widget, hovered_widget, 0);
+                }
             }
         }
 

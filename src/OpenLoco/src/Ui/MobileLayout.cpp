@@ -41,6 +41,318 @@
 
 namespace OpenLoco::Ui::MobileLayout
 {
+    static void drawTouchClose(Gfx::DrawingContext& ctx, const Widget& widget, const WidgetState& state)
+    {
+        auto face = widget;
+        face.left = face.top = 0;
+        face.right = widget.width() - 1;
+        face.bottom = widget.height() - 1;
+        MobileTheme::button(ctx, face, state.activated, state.disabled);
+        const auto ink = Colours::getShade(Colour::white, 9);
+        const int centreX = widget.width() / 2, centreY = widget.height() / 2;
+        for (int i = -10; i <= 10; ++i)
+        {
+            ctx.fillRect(centreX + i - 1, centreY + i - 1, centreX + i + 1, centreY + i + 1, ink, Gfx::RectFlags::none);
+            ctx.fillRect(centreX + i - 1, centreY - i - 1, centreX + i + 1, centreY - i + 1, ink, Gfx::RectFlags::none);
+        }
+    }
+
+    void prepareTouch(Window& w)
+    {
+        auto put = [&](Widget& widget, int x, int y, int width, int height) {
+            widget.left = x;
+            widget.right = x + width - 1;
+            widget.top = y;
+            widget.bottom = y + height - 1;
+        };
+        if (Ui::isMobileUi() && w.type == WindowType::vehicle)
+        {
+            if (w.touchBaseWidgets.empty())
+            {
+                w.touchBaseWidgets.assign(w.widgets.begin(), w.widgets.end());
+                w.touchBaseSize = w.size();
+            }
+            const auto base = w.touchBaseSize;
+            w.width = std::min<int>(900, Ui::width() - 104);
+            w.height = std::min<int>(560, Ui::height() - 168);
+            w.x = 80;
+            w.y = 64;
+            w.rowHeight = std::max<int>(44, w.rowHeight);
+            w.flags |= WindowFlags::transparent | WindowFlags::noBackground;
+            const auto isAction = [](const Widget& widget) {
+                return widget.type == WidgetType::buttonWithImage || widget.type == WidgetType::button || widget.type == WidgetType::buttonWithColour;
+            };
+            int actionCount = 0;
+            for (size_t i = 9; i < w.widgets.size(); ++i)
+            {
+                if (!w.widgets[i].hidden && isAction(w.widgets[i]))
+                {
+                    ++actionCount;
+                }
+            }
+            const int columns = actionCount > 7 ? 2 : 1;
+            const float sx = float(w.width - 72 - columns * 60) / std::max<int>(1, base.width - 28);
+            const float sy = float(w.height - 104) / std::max<int>(1, base.height - 42);
+            int action = 0;
+            for (size_t i = 0; i < w.touchBaseWidgets.size(); ++i)
+            {
+                const auto& original = w.touchBaseWidgets[i];
+                auto& widget = w.widgets[i];
+                if (i == 0 || i == 3)
+                {
+                    put(widget, 64, i == 0 ? 0 : 32, w.width - 64, w.height - (i == 0 ? 0 : 32));
+                    widget.hidden = true;
+                }
+                else if (i == 1)
+                {
+                    put(widget, 64, 0, w.width - 112, 30);
+                }
+                else if (i >= 4 && i <= 8)
+                {
+                    put(widget, 0, 32 + static_cast<int>(i - 4) * 64, 60, 60);
+                }
+                else if (i > 8)
+                {
+                    if (isAction(original))
+                    {
+                        put(widget, w.width - columns * 60 + action % columns * 60, 56 + action / columns * 60, 56, 56);
+                        if (!widget.hidden)
+                        {
+                            ++action;
+                        }
+                    }
+                    else
+                    {
+                        put(widget, 68 + original.left * sx, 36 + std::max<int>(0, original.top - 42) * sy, original.width() * sx, original.height() * sy);
+                    }
+                    if (widget.type == WidgetType::scrollview)
+                    {
+                        widget.bottom = std::min<int>(widget.bottom, w.height - 104);
+                    }
+                    if (widget.type == WidgetType::viewport && w.viewports[0])
+                    {
+                        auto* viewport = w.viewports[0];
+                        viewport->x = w.x + widget.left;
+                        viewport->y = w.y + widget.top;
+                        viewport->width = widget.width();
+                        viewport->height = widget.height();
+                        viewport->viewWidth = viewport->zoom.applyTo(viewport->width) * viewport->smoothScale;
+                        viewport->viewHeight = viewport->zoom.applyTo(viewport->height) * viewport->smoothScale;
+                    }
+                }
+            }
+        }
+        if (w.type == WindowType::landscapeGeneration)
+        {
+            if (w.touchBaseWidgets.empty())
+            {
+                w.touchBaseWidgets.assign(w.widgets.begin(), w.widgets.end());
+                w.touchBaseSize = w.size();
+            }
+            const auto& base = w.touchBaseSize;
+            w.width = std::min<int>(base.width * 2, Ui::width() - 24);
+            w.height = std::min<int>(base.height * 3, Ui::height() - 100);
+            const float sx = float(w.width) / base.width, sy = float(w.height) / base.height;
+            for (size_t i = 0; i < w.touchBaseWidgets.size(); ++i)
+            {
+                const auto& original = w.touchBaseWidgets[i];
+                auto& widget = w.widgets[i];
+                put(widget, original.left * sx, original.top * sy, original.width() * sx, original.height() * sy);
+                if (widget.type == WidgetType::button || widget.type == WidgetType::checkbox || widget.type == WidgetType::textbox)
+                {
+                    widget.bottom = std::max<int>(widget.bottom, widget.top + 39);
+                }
+            }
+            for (size_t i = 0; i + 2 < w.widgets.size(); ++i)
+            {
+                auto& value = w.widgets[i];
+                if (value.type != WidgetType::textbox || w.widgets[i + 1].text != StringIds::stepper_minus || w.widgets[i + 2].text != StringIds::stepper_plus)
+                {
+                    continue;
+                }
+                put(w.widgets[i + 1], value.right - 87, value.top, 44, value.height());
+                put(w.widgets[i + 2], value.right - 43, value.top, 44, value.height());
+            }
+            w.x = std::clamp<int>(w.x, 0, std::max<int>(0, Ui::width() - w.width));
+            w.y = std::clamp<int>(w.y, 0, std::max<int>(0, Ui::height() - w.height - 64));
+        }
+        if (!Ui::isMobileUi() && w.type == WindowType::construction)
+        {
+            for (const auto& widget : w.widgets)
+            {
+                if (widget.type == WidgetType::tab && !widget.hidden && widget.top < 44)
+                {
+                    w.width = std::max<int>(w.width, widget.right + 53);
+                }
+            }
+            if (w.currentTab == 2)
+            {
+                w.height = 316;
+            }
+            for (auto& widget : w.widgets)
+            {
+                if (widget.type == WidgetType::frame || widget.type == WidgetType::panel)
+                {
+                    widget.right = w.width - 1;
+                    widget.bottom = w.height - 1;
+                }
+            }
+        }
+        if (!Ui::isMobileUi() && w.type == WindowType::construction && w.currentTab == 2)
+        {
+            for (auto& widget : w.widgets)
+            {
+                if (widget.id == WidgetId("auto_mode"))
+                {
+                    put(widget, 4, 164, w.width - 8, 40);
+                }
+                else if (widget.id == WidgetId("step_label"))
+                {
+                    put(widget, 4, 208, 80, 40);
+                }
+                else if (widget.id == WidgetId("step_value"))
+                {
+                    put(widget, 4, 236, w.width - 100, 40);
+                }
+                else if (widget.id == WidgetId("step_decrease"))
+                {
+                    put(widget, w.width - 92, 236, 44, 40);
+                }
+                else if (widget.id == WidgetId("step_increase"))
+                {
+                    put(widget, w.width - 48, 236, 44, 40);
+                }
+            }
+        }
+        if (w.type == WindowType::editorStepController)
+        {
+            w.height = 60;
+            w.y = Ui::height() - w.height;
+            w.x = w.number == 0 ? 0 : Ui::width() - w.width;
+            for (auto& widget : w.widgets)
+            {
+                put(widget, 2, 2, w.width - 4, w.height - 4);
+            }
+        }
+        if (w.type == WindowType::confirmationPrompt)
+        {
+            w.height = 170;
+            w.width = std::min<int>(420, Ui::width() - 24);
+            for (auto& widget : w.widgets)
+            {
+                if (widget.type == WidgetType::panel)
+                {
+                    put(widget, 0, 0, w.width, w.height);
+                }
+                else if (widget.id == WidgetId("caption"))
+                {
+                    put(widget, 1, 1, w.width - 2, 30);
+                }
+                else if (widget.id == WidgetId("okButton"))
+                {
+                    put(widget, 12, 114, w.width / 2 - 20, 44);
+                }
+                else if (widget.id == WidgetId("cancelButton"))
+                {
+                    put(widget, w.width / 2 + 8, 114, w.width / 2 - 20, 44);
+                }
+            }
+            w.x = (Ui::width() - w.width) / 2;
+            w.y = (Ui::height() - w.height) / 2;
+        }
+        if (w.type == WindowType::textInput)
+        {
+            w.width = std::min<int>(440, Ui::width() - 24);
+            w.height = 206;
+            for (auto& widget : w.widgets)
+            {
+                if (widget.type == WidgetType::frame)
+                {
+                    put(widget, 0, 0, w.width, w.height);
+                }
+                else if (widget.type == WidgetType::panel)
+                {
+                    put(widget, 0, 32, w.width, w.height - 32);
+                }
+                else if (widget.id == WidgetId("title"))
+                {
+                    put(widget, 1, 1, w.width - 2, 30);
+                }
+                else if (widget.id == WidgetId("input"))
+                {
+                    put(widget, 8, 88, w.width - 16, 44);
+                }
+                else if (widget.id == WidgetId("ok"))
+                {
+                    put(widget, w.width - 112, 150, 104, 44);
+                }
+                else if (widget.id == WidgetId("charLimit"))
+                {
+                    put(widget, 8, 164, w.width - 136, 20);
+                }
+            }
+            w.x = (Ui::width() - w.width) / 2;
+            w.y = std::max(8, (Ui::height() - w.height) / 3);
+        }
+        if (w.type == WindowType::fileBrowserPrompt)
+        {
+            w.rowHeight = 40;
+            for (auto& widget : w.widgets)
+            {
+                if (widget.id == WidgetId("parent_button"))
+                {
+                    put(widget, w.width - 100, 38, 44, 44);
+                }
+                else if (widget.id == WidgetId("home_button"))
+                {
+                    put(widget, w.width - 52, 38, 44, 44);
+                }
+                else if (widget.id == WidgetId("folder_path"))
+                {
+                    put(widget, 8, 42, w.width - 116, 36);
+                }
+                else if (widget.id == WidgetId("ok_button"))
+                {
+                    put(widget, w.width - 112, w.height - 52, 104, 44);
+                }
+                else if (widget.id == WidgetId("text_filename"))
+                {
+                    put(widget, 88, w.height - 104, w.width - 96, 44);
+                }
+                else if (widget.id == WidgetId("scrollview"))
+                {
+                    widget.top = 88;
+                    widget.bottom = w.height - 112;
+                }
+            }
+        }
+        for (auto& widget : w.widgets)
+        {
+            const bool close = widget.tooltip == StringIds::tooltip_close_window || widget.id == WidgetId("close_button") || widget.id == WidgetId("closeButton") || widget.id == WidgetId("close");
+            if (close && !widget.hidden && (widget.width() < 44 || widget.text == StringIds::touch_close))
+            {
+                put(widget, w.width - 48, 2, 44, 44);
+                widget.events.draw = &drawTouchClose;
+                widget.text = StringIds::touch_close;
+                for (auto& other : w.widgets)
+                {
+                    if (&other == &widget || other.hidden)
+                    {
+                        continue;
+                    }
+                    if (other.type == WidgetType::caption)
+                    {
+                        other.right = widget.left - 4;
+                    }
+                    else if ((other.type == WidgetType::buttonWithImage || other.type == WidgetType::button) && other.top < 44 && other.right >= widget.left)
+                    {
+                        put(other, widget.left - other.width() - 4, other.top, other.width(), other.height());
+                    }
+                }
+            }
+        }
+    }
+
     namespace
     {
         using namespace MobileTheme;
@@ -140,7 +452,7 @@ namespace OpenLoco::Ui::MobileLayout
             if (w.currentTab == 0)
             {
                 const auto* competitor = ObjectManager::get<CompetitorObject>(company->competitorId);
-                sprite(ctx, { body + 40, 68 }, Gfx::recolour(competitor->images[enumValue(company->ownerEmotion)], company->mainColours.primary));
+                sprite(ctx, { body + 40, 68 }, Gfx::recolour(competitor->images[enumValue(company->ownerEmotion)] + 1, company->mainColours.primary));
                 text(ctx, { body + 80, 50 }, width - 90, company->ownerName);
                 text(ctx, { body + 10, 114 }, width - 120, StringIds::main_colour_scheme);
                 ctx.fillRectInset(w.width - 108, 106, w.width - 60, 148, company->mainColours.primary, Gfx::RectInsetFlags::none);
@@ -150,7 +462,7 @@ namespace OpenLoco::Ui::MobileLayout
                 wrappedText(ctx, { body + 10, 164 }, width - 20, 104, StringIds::company_details_performance, performance);
                 sprite(ctx, { w.width - 40, w.height - 36 }, skin->img + InterfaceSkin::ImageIds::build_headquarters);
                 sprite(ctx, { body + 38, w.height - 36 }, skin->img + InterfaceSkin::ImageIds::vehicle_trucks_frame_0);
-                sprite(ctx, { body + 102, w.height - 36 }, skin->img + InterfaceSkin::ImageIds::toolbar_stations);
+                sprite(ctx, { body + 102, w.height - 36 }, skin->img + InterfaceSkin::ImageIds::toolbar_stations, 54, 54, true);
             }
             else if (w.currentTab == 3 && w.mobilePage == 0)
             {
@@ -707,6 +1019,12 @@ namespace OpenLoco::Ui::MobileLayout
 
     bool draw(Window& w, Gfx::DrawingContext& ctx)
     {
+        if (w.type == WindowType::vehicle)
+        {
+            panel(ctx, 64, 0, w.width - 64, w.height, StringIds::empty);
+            return false; // Keep native full-train content and vehicle commands.
+        }
+
         if (w.type == WindowType::company && w.currentTab == 1 && ToolManager::isToolActive(WindowType::company, w.number))
         {
             w.draw(ctx);
@@ -975,7 +1293,7 @@ namespace OpenLoco::Ui::MobileLayout
                     continue;
                 }
                 const auto* competitor = ObjectManager::get<CompetitorObject>(company->competitorId);
-                sprite(ctx, { 68, y + 32 }, Gfx::recolour(competitor->images[enumValue(company->ownerEmotion)], company->mainColours.primary));
+                sprite(ctx, { 68, y + 32 }, Gfx::recolour(competitor->images[enumValue(company->ownerEmotion)] + 1, company->mainColours.primary));
                 FormatArguments rank{};
                 rank.push<uint16_t>(i + 1);
                 text(ctx, { 4, y + 24 }, 36, StringIds::uint16_raw, rank);

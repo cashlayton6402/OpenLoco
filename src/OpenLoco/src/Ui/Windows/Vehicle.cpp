@@ -53,6 +53,7 @@
 #include "Objects/WaterObject.h"
 #include "SceneManager.h"
 #include "Ui/Dropdown.h"
+#include "Ui/MobileTheme.h"
 #include "Ui/ScrollView.h"
 #include "Ui/ToolManager.h"
 #include "Ui/ToolTip.h"
@@ -362,7 +363,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
         }
 
         constexpr uint64_t holdableWidgets = 0;
-        constexpr auto lineHeight = 10;
+        static int lineHeight() { return Ui::isMobileUi() ? 44 : 10; }
 
         static constexpr auto widgets = makeWidgets(
             Common::makeCommonWidgets(265, 189, StringIds::title_vehicle_route),
@@ -1134,7 +1135,14 @@ namespace OpenLoco::Ui::Windows::Vehicle
 
                 auto& widget = self.widgets[widx::status];
                 auto point = Point(widget.left - 1, widget.top - 1);
-                tr.drawStringLeftClipped(point, widget.width() - 1, Colour::black, strFormat, args);
+                if (Ui::isMobileUi())
+                {
+                    MobileTheme::text(drawingCtx, point, widget.width() - 1, strFormat, args);
+                }
+                else
+                {
+                    tr.drawStringLeftClipped(point, widget.width() - 1, Colour::black, strFormat, args);
+                }
             }
 
             Widget& speedWidget = self.widgets[widx::speedControl];
@@ -1210,6 +1218,18 @@ namespace OpenLoco::Ui::Windows::Vehicle
 
             GameCommands::VehicleCloneArgs args{};
             args.vehicleHeadId = head->head;
+            const auto quote = GameCommands::doCommand(args, GameCommands::Flags::none);
+            if (quote == GameCommands::kFailure)
+            {
+                Ui::Windows::Error::open(StringIds::cant_clone_vehicle, GameCommands::getErrorText());
+                return;
+            }
+            FormatArguments costArgs{};
+            costArgs.push<currency32_t>(quote);
+            if (!Ui::Windows::PromptOkCancel::open(StringIds::dropdown_clone_vehicle, StringIds::touch_clone_price, costArgs, StringIds::dropdown_clone_vehicle))
+            {
+                return;
+            }
 
             if (GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure)
             {
@@ -1916,7 +1936,17 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 return;
             }
 
-            Ui::Point pos = { 3, self.height - kVehicleDetailsTextHeight + kVehicleDetailsOffset };
+            Ui::Point pos = Ui::isMobileUi() ? Ui::Point{ 72, self.height - 90 } : Ui::Point{ 3, self.height - kVehicleDetailsTextHeight + kVehicleDetailsOffset };
+            auto line = [&](StringId id, FormatArgumentsView args) {
+                if (Ui::isMobileUi())
+                {
+                    MobileTheme::text(drawingCtx, pos, self.width - 144, id, args);
+                }
+                else
+                {
+                    tr.drawStringLeftClipped(pos, std::min<uint16_t>(self.width - 16, textRightEdge), Colour::black, id, args);
+                }
+            };
             Vehicles::Vehicle train{ *head };
 
             // Draw power and weight
@@ -1930,12 +1960,12 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 {
                     str = StringIds::vehicle_details_total_power_and_weight;
                 }
-                tr.drawStringLeftClipped(pos, std::min<uint16_t>(self.width - 6, textRightEdge), Colour::black, str, args);
+                line(str, args);
             }
 
             // Draw max (rack rail) speed and reliability
             {
-                pos.y += kVehicleDetailsLineHeight;
+                pos.y += Ui::isMobileUi() ? 26 : kVehicleDetailsLineHeight;
                 FormatArguments args{};
                 args.push<uint16_t>(train.veh2->maxSpeed == kSpeed16Null ? 0 : train.veh2->maxSpeed.getRaw());
                 args.push<uint16_t>(train.veh2->rackRailMaxSpeed == kSpeed16Null ? 0 : train.veh2->rackRailMaxSpeed.getRaw());
@@ -1946,12 +1976,12 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 {
                     str = StringIds::vehicle_details_max_speed_and_rack_rail_and_reliability;
                 }
-                tr.drawStringLeftClipped(pos, std::min<uint16_t>(self.width - 16, textRightEdge), Colour::black, str, args);
+                line(str, args);
             }
 
             // Draw car count and vehicle length
             {
-                pos.y += kVehicleDetailsLineHeight;
+                pos.y += Ui::isMobileUi() ? 26 : kVehicleDetailsLineHeight;
                 FormatArguments args = {};
                 StringId str = StringIds::vehicle_length;
                 args.push<uint32_t>(StringManager::internalLengthToComma1DP(head->getVehicleTotalLength()));
@@ -1960,7 +1990,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
                     str = StringIds::vehicle_car_count_and_length;
                     args.push<uint32_t>(head->getCarCount());
                 }
-                tr.drawStringLeftClipped(pos, std::min<uint16_t>(self.width - 16, textRightEdge), Colour::black, str, args);
+                line(str, args);
             }
         }
 
@@ -2010,7 +2040,14 @@ namespace OpenLoco::Ui::Windows::Vehicle
 
                 {
                     auto point = Point(x, y);
-                    tr.drawStringLeft(point, Colour::black, carStr, args);
+                    if (Ui::isMobileUi())
+                    {
+                        MobileTheme::text(drawingCtx, point, self.width - x - 150, carStr, args);
+                    }
+                    else
+                    {
+                        tr.drawStringLeft(point, Colour::black, carStr, args);
+                    }
                 }
 
                 pos.y += self.rowHeight;
@@ -2734,7 +2771,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
             self.draw(drawingCtx);
             Common::drawTabs(self, drawingCtx);
 
-            auto pos = Ui::Point(4, 46);
+            auto pos = Ui::Point(Ui::isMobileUi() ? 72 : 4, 46);
 
             auto head = Common::getVehicle(self);
             if (head == nullptr)
@@ -3656,10 +3693,10 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 return;
             }
             auto table = getOrderTable(head);
-            scrollHeight = lineHeight * std::distance(table.begin(), table.end());
+            scrollHeight = lineHeight() * std::distance(table.begin(), table.end());
 
             // Space for the 'end of orders' item
-            scrollHeight += lineHeight;
+            scrollHeight += lineHeight();
         }
 
         static void scrollMouseDown(Window& self, [[maybe_unused]] const int16_t x, const int16_t y, [[maybe_unused]] const uint8_t scrollIndex)
@@ -3669,7 +3706,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
             {
                 return;
             }
-            int16_t item = y / lineHeight;
+            int16_t item = y / lineHeight();
             Vehicles::Order* selectedOrder = getOrderTable(head).atIndex(item);
             if (selectedOrder == nullptr)
             {
@@ -3761,7 +3798,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
         static void scrollMouseOver(Window& self, [[maybe_unused]] const int16_t x, const int16_t y, [[maybe_unused]] const uint8_t scrollIndex)
         {
             self.flags &= ~WindowFlags::notScrollView;
-            auto item = y / lineHeight;
+            auto item = y / lineHeight();
             if (self.rowHover != item)
             {
                 self.rowHover = item;
@@ -3908,7 +3945,14 @@ namespace OpenLoco::Ui::Windows::Vehicle
             {
                 // Location at bottom left edge of window
                 auto loc = Point(3, self.height - 13);
-                tr.drawStringLeftClipped(loc, self.width - 14, Colour::black, StringIds::route_click_on_waypoint);
+                if (Ui::isMobileUi())
+                {
+                    MobileTheme::text(drawingCtx, { 72, self.height - 42 }, self.width - 148, StringIds::route_click_on_waypoint);
+                }
+                else
+                {
+                    tr.drawStringLeftClipped(loc, self.width - 14, Colour::black, StringIds::route_click_on_waypoint);
+                }
             }
         }
 
@@ -4000,8 +4044,15 @@ namespace OpenLoco::Ui::Windows::Vehicle
             StringManager::formatString(buffer, std::size(buffer), strFormat, args);
 
             tr.setCurrentFont(Gfx::Font::medium_bold);
-            tr.drawString(Point(8, y - 1), Colour::black, buffer);
-            auto labelWidth = tr.getStringWidth(buffer);
+            if (Ui::isMobileUi())
+            {
+                MobileTheme::text(drawingCtx, { 8, y + 10 }, self.width - 160, strFormat, args);
+            }
+            else
+            {
+                tr.drawString(Point(8, y - 1), Colour::black, buffer);
+            }
+            auto labelWidth = tr.getStringWidth(buffer) * (Ui::isMobileUi() ? 2 : 1);
 
             if (order.hasFlags(Vehicles::OrderFlags::HasNumber))
             {
@@ -4039,17 +4090,17 @@ namespace OpenLoco::Ui::Windows::Vehicle
             int16_t orderNumber = 1;
             for (auto& order : getOrderTable(head))
             {
-                int16_t y = rowNum * lineHeight;
+                int16_t y = rowNum * lineHeight();
                 auto strFormat = StringIds::black_stringid;
                 if (self.orderTableIndex == rowNum)
                 {
-                    drawingCtx.fillRect(0, y, self.width, y + 9, PaletteIndex::black0, Gfx::RectFlags::none);
+                    drawingCtx.fillRect(0, y, self.width, y + lineHeight() - 1, PaletteIndex::black0, Gfx::RectFlags::none);
                     strFormat = StringIds::white_stringid;
                 }
                 if (self.rowHover == rowNum)
                 {
                     strFormat = StringIds::wcolour2_stringid;
-                    drawingCtx.fillRect(0, y, self.width, y + 9, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
+                    drawingCtx.fillRect(0, y, self.width, y + lineHeight() - 1, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
                 }
 
                 FormatArguments args{};
@@ -4088,22 +4139,29 @@ namespace OpenLoco::Ui::Windows::Vehicle
             }
 
             // Output the end of orders
-            Ui::Point loc = { 8, static_cast<int16_t>(rowNum * lineHeight) };
+            Ui::Point loc = { 8, static_cast<int16_t>(rowNum * lineHeight()) };
             auto strFormat = StringIds::black_stringid;
             if (self.orderTableIndex == rowNum)
             {
-                drawingCtx.fillRect(0, loc.y, self.width, loc.y + lineHeight, PaletteIndex::black0, Gfx::RectFlags::none);
+                drawingCtx.fillRect(0, loc.y, self.width, loc.y + lineHeight(), PaletteIndex::black0, Gfx::RectFlags::none);
                 strFormat = StringIds::white_stringid;
             }
             if (self.rowHover == rowNum)
             {
                 strFormat = StringIds::wcolour2_stringid;
-                drawingCtx.fillRect(0, loc.y, self.width, loc.y + lineHeight, enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
+                drawingCtx.fillRect(0, loc.y, self.width, loc.y + lineHeight(), enumValue(ExtColour::unk30), Gfx::RectFlags::transparent);
             }
 
             loc.y -= 1;
             auto args = FormatArguments::common(orderString[0]);
-            tr.drawStringLeft(loc, Colour::black, strFormat, args);
+            if (Ui::isMobileUi())
+            {
+                MobileTheme::text(drawingCtx, { loc.x, loc.y + 10 }, self.width - 160, strFormat, args);
+            }
+            else
+            {
+                tr.drawStringLeft(loc, Colour::black, strFormat, args);
+            }
         }
 
         static constexpr WindowEventList kEvents = {

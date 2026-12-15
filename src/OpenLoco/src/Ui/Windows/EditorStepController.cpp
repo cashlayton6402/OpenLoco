@@ -52,6 +52,8 @@ namespace OpenLoco::Ui::Windows::EditorStepController
         window->setColour(WindowColour::primary, AdvancedColour(Colour::mutedSeaGreen).translucent());
         window->setColour(WindowColour::secondary, AdvancedColour(Colour::mutedSeaGreen).translucent());
         window->setColour(WindowColour::tertiary, AdvancedColour(Colour::mutedSeaGreen).translucent());
+        window->callPrepareDraw();
+        window->invalidate();
     }
 
     static bool isPreviousButton(Window& self)
