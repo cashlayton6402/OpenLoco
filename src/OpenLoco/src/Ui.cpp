@@ -22,7 +22,6 @@
 #include "Input.h"
 #include "Intro.h"
 #include "MultiPlayer.h"
-#include "Platform/Platform.h"
 #include "SceneManager.h"
 #include "Tutorial.h"
 #include "Ui.h"
@@ -34,6 +33,7 @@
 #include <OpenLoco/Core/Exception.hpp>
 #include <OpenLoco/Diagnostics/Logging.h>
 #include <OpenLoco/Engine/Ui/Point.hpp>
+#include <OpenLoco/Platform/Platform.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
