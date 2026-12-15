@@ -22,6 +22,7 @@
 #include "Input.h"
 #include "Intro.h"
 #include "MultiPlayer.h"
+#include "Platform/Platform.h"
 #include "SceneManager.h"
 #include "Tutorial.h"
 #include "Ui.h"
