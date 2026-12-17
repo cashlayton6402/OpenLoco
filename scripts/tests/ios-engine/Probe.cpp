@@ -10,6 +10,7 @@
 #include <OpenLoco/Graphics/Gfx.h>
 #include <OpenLoco/Graphics/RenderTarget.h>
 #include <OpenLoco/Graphics/SoftwareDrawingEngine.h>
+#include <OpenLoco/Gui.h>
 #include <OpenLoco/Input.h>
 #include <OpenLoco/Objects/ObjectIndex.h>
 #include <OpenLoco/Objects/ObjectManager.h>
@@ -19,6 +20,7 @@
 #include <OpenLoco/Scenario/Scenario.h>
 #include <OpenLoco/Scenario/ScenarioManager.h>
 #include <OpenLoco/SceneManager.h>
+#include <OpenLoco/Ui.h>
 #include <OpenLoco/Ui/Window.h>
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Vehicles/VehicleHead.h>
@@ -39,6 +41,9 @@ static void require(bool condition, const char* message)
         throw std::runtime_error(message);
     }
 }
+
+void runGameplayInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window);
+void runMainMenuInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window);
 
 void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 
@@ -67,6 +72,77 @@ static void screenshot(const fs::path& output)
     require(SDL_SetSurfacePalette(indexed, OpenLoco::Gfx::getDrawingEngine().getPalette()), "Apply engine palette");
     require(SDL_SavePNG(indexed, output.string().c_str()), "Save engine frame evidence");
     SDL_DestroySurface(indexed);
+}
+
+static void runFreshLaunchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& installation, const fs::path& user, const fs::path& scenario)
+{
+    using namespace OpenLoco;
+    Config::get().allowMultipleInstances = true;
+    const auto recovery = user / "Recovery";
+    const auto marker = recovery / "session.txt";
+    const auto snapshot = recovery / "session.sv5";
+    const auto restart = [&] {
+        Config::write();
+        engine.stop();
+        engine.start(window, installation);
+        frames(engine, 8);
+    };
+    for (const auto profile : { Config::UiProfile::mobile, Config::UiProfile::classic })
+    {
+        if (!SceneManager::isPlayMode())
+        {
+            require(Scenario::loadAndStart(scenario), "Start the active-session fixture");
+            frames(engine, 4);
+        }
+        Config::get().uiProfile = profile;
+        Gui::applyUiProfile();
+        Ui::WindowManager::closeAllFloatingWindows();
+        const auto currentScene = SceneManager::getCurrentScene();
+        engine.suspend();
+        engine.resume();
+        frames(engine, 2);
+        require(SceneManager::getCurrentScene() == currentScene && SceneManager::isPlayMode(), "Returning to a running app retains the active game");
+        runGameplayInputChecks(engine, window);
+        engine.checkpoint();
+        require(fs::is_regular_file(marker), "Background recovery metadata is retained");
+        const auto checkpointTime = fs::last_write_time(snapshot);
+        restart();
+        std::cout << "CHECK fresh launch profile=" << static_cast<int>(profile) << " scene=" << static_cast<int>(SceneManager::getCurrentScene()) << " flags=" << static_cast<int>(SceneManager::getSceneFlags()) << " menu=" << (Ui::WindowManager::find(Ui::WindowType::titleMenu) != nullptr) << '\n';
+        require(SceneManager::isTitleMode() && Ui::WindowManager::find(Ui::WindowType::titleMenu), "Fresh launch opens the main menu despite a valid recovery snapshot");
+        require(fs::is_regular_file(marker) && fs::last_write_time(snapshot) == checkpointTime, "Fresh launch preserves recovery metadata and snapshot");
+        require(S5::readSaveDetails(snapshot) != nullptr, "Preserved recovery snapshot remains readable");
+        screenshot(user / (profile == Config::UiProfile::mobile ? "fresh-menu-mobile.png" : "fresh-menu-classic.png"));
+        runMainMenuInputChecks(engine, window);
+        std::cout << "PASS fresh main menu and active-session resume for " << (profile == Config::UiProfile::mobile ? "Mobile" : "Classic") << '\n';
+    }
+    engine.stop();
+    {
+        std::ofstream bad(snapshot, std::ios::binary);
+        bad << "invalid recovery fixture";
+        std::ofstream state(marker);
+        state << -1;
+    }
+    engine.start(window, installation);
+    engine.checkpoint();
+    frames(engine, 8);
+    require(SceneManager::isTitleMode() && Ui::WindowManager::find(Ui::WindowType::titleMenu), "Damaged recovery cannot block the main menu");
+    require(fs::is_regular_file(marker) && fs::file_size(snapshot) == 24, "Startup never overwrites or removes a damaged checkpoint");
+    restart();
+    require(SceneManager::isTitleMode(), "Repeated launches stay on the main menu");
+    runMainMenuInputChecks(engine, window);
+    std::cout << "PASS damaged recovery is retained and cannot trap fresh launches\n";
+    Config::get().uiProfile = Config::UiProfile::mobile;
+    EditorController::init();
+    frames(engine, 4);
+    EditorController::goToNextStep();
+    frames(engine, 4);
+    engine.checkpoint();
+    require(fs::is_regular_file(marker), "Editor checkpoint is retained");
+    restart();
+    require(SceneManager::isTitleMode() && !SceneManager::isEditorMode() && Ui::WindowManager::find(Ui::WindowType::titleMenu), "Editor checkpoints also launch at the main menu");
+    runMainMenuInputChecks(engine, window);
+    screenshot(user / "fresh-menu-editor-checkpoint.png");
+    std::cout << "PASS editor recovery never bypasses the main menu\n";
 }
 
 int main(int argc, char** argv)
@@ -182,6 +258,15 @@ int main(int argc, char** argv)
         require(OpenLoco::ScenarioManager::getScenarioTicks() > before, "Advance the actual world simulation");
         std::cout << "PASS real scenario gameplay, simulation ticks=" << OpenLoco::ScenarioManager::getScenarioTicks() << '\n';
         screenshot(fs::u8path(argv[1]) / "gameplay.png");
+        if (argc == 4 && std::string_view(argv[3]) == "startup")
+        {
+            runFreshLaunchChecks(engine, window, installation, fs::u8path(argv[1]), modScenario);
+            std::cout << "PASS COMPLETE fresh-launch startup probe\n";
+            engine.stop();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 0;
+        }
         if (argc == 3)
         {
             runTouchChecks(engine, window, fs::u8path(argv[1]));
@@ -248,7 +333,7 @@ int main(int argc, char** argv)
         OpenLoco::Config::get().scaleFactor = 1.0f;
         OpenLoco::Ui::triggerResize();
         frames(engine, 4);
-        require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Restart engine after shutdown");
+        require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::title, "Restart engine at the main menu even when a recovery snapshot exists");
         std::cout << "PASS callback session restart\n";
         OpenLoco::Config::get().uiProfile = OpenLoco::Config::UiProfile::mobile;
         OpenLoco::EditorController::init();

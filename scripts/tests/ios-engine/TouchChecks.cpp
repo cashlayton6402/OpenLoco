@@ -903,6 +903,64 @@ namespace
     }
 }
 
+void runGameplayInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    App::GameTouch touch;
+    touch.attach(window);
+    try
+    {
+        SceneManager::setPauseFlag(PauseFlags::player);
+        ticks(engine);
+        if (Ui::isMobileUi())
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_settings"));
+            check(WindowManager::find(WindowType::options), "Resumed Mobile toolbar responds to touch");
+            tap(engine, touch, WindowType::options, WidgetId("close_button"));
+        }
+        else
+        {
+            tap(engine, touch, WindowType::topToolbar, WidgetId("loadsave_menu"));
+            check(WindowManager::find(WindowType::dropdown), "Resumed Classic toolbar responds to touch");
+            Input::cancelTouchPointer();
+        }
+        auto* main = WindowManager::getMainWindow();
+        const auto before = main->viewportConfigurations[0].savedViewX;
+        finger(touch, SDL_EVENT_FINGER_DOWN, { 600, 350 });
+        finger(touch, SDL_EVENT_FINGER_MOTION, { 660, 350 });
+        finger(touch, SDL_EVENT_FINGER_UP, { 660, 350 });
+        ticks(engine);
+        check(main->viewportConfigurations[0].savedViewX != before, "Resumed map responds to touch panning");
+    }
+    catch (...)
+    {
+        touch.detach();
+        throw;
+    }
+    touch.detach();
+}
+
+void runMainMenuInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    App::GameTouch touch;
+    touch.attach(window);
+    try
+    {
+        tap(engine, touch, WindowType::titleMenu, WidgetId("scenario_list_btn"));
+        check(WindowManager::find(WindowType::scenarioSelect), "Fresh main menu responds to New Game touch");
+        WindowManager::close(WindowType::scenarioSelect);
+    }
+    catch (...)
+    {
+        touch.detach();
+        throw;
+    }
+    touch.detach();
+}
+
 void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user)
 {
     using namespace OpenLoco;

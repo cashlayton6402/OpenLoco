@@ -60,15 +60,8 @@ namespace OpenLoco::App
             initialise();
             resetUpdateClock();
             _running = true;
-#if defined(OPENLOCO_PLATFORM_IOS)
-            const auto recovery = Platform::getUserDirectory() / "Recovery";
-            std::ifstream state(recovery / "session.txt");
-            int editor = -1;
-            if (state >> editor && fs::is_regular_file(recovery / "session.sv5"))
-            {
-                SceneManager::requestSceneLoad(editor >= 0 ? SceneManager::SceneId::editor : SceneManager::SceneId::gameplay, recovery / "session.sv5", editor >= 0 ? S5::LoadFlags::landscape : S5::LoadFlags::none);
-            }
-#endif
+            // Fresh launches always enter the normal main menu. Background
+            // checkpoints are retained, but never auto-loaded on a new session.
         }
         catch (...)
         {
@@ -85,19 +78,13 @@ namespace OpenLoco::App
         }
         Input::readKeyboardState();
         update();
-#if defined(OPENLOCO_PLATFORM_IOS)
-        if (SceneManager::isTitleMode())
-        {
-            std::error_code ec;
-            fs::remove(Platform::getUserDirectory() / "Recovery" / "session.txt", ec);
-        }
-#endif
+
         return true;
     }
 
     void EngineSession::checkpoint()
     {
-        if (!_running || SceneManager::isTitleMode())
+        if (!_running || !SceneManager::isSceneInitialised() || SceneManager::isTitleMode() || SceneManager::isSceneTransitionPending())
         {
             return;
         }
