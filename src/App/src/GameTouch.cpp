@@ -215,6 +215,17 @@ namespace OpenLoco::App
                     return;
                 }
                 pointer(action.point);
+                if (_target == Target::viewport && Ui::isMobileUi() && !Input::hasFlag(Input::Flags::toolActive))
+                {
+                    if (const auto* construction = WindowManager::find(WindowType::construction); construction && construction->currentTab == 0)
+                    {
+                        Windows::Construction::Construction::selectTouchRemovalTarget(point.x, point.y);
+                        if (Windows::Construction::Construction::hasTouchRemovalTarget())
+                        {
+                            return;
+                        }
+                    }
+                }
                 if (_target == Target::viewport && Input::hasFlag(Input::Flags::toolActive))
                 {
                     Ui::setTouchStationTarget(std::nullopt);
@@ -231,6 +242,10 @@ namespace OpenLoco::App
                             // An explicit map target is free placement, even if
                             // the desktop state still refers to a previous end.
                             Windows::Construction::getConstructionState().constructionHover = true;
+                            Windows::Construction::Construction::selectTouchRemovalTarget(point.x, point.y);
+                        }
+                        else if (tool->currentTab == 1)
+                        {
                             Windows::Construction::Construction::selectTouchRemovalTarget(point.x, point.y);
                         }
                         tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, point.x, point.y);
@@ -499,6 +514,7 @@ namespace OpenLoco::App
             // availability, funds and placement validation.
             if (auto* tool = ToolManager::toolGetActiveWindow())
             {
+                Windows::Construction::Construction::clearTouchRemovalTarget();
                 if (anchoredTrack)
                 {
                     Windows::Construction::Construction::buildTouchPreview(*tool);

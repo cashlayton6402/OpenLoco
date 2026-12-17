@@ -264,6 +264,7 @@ namespace OpenLoco::Ui
             Gfx::SoftwareDrawingContext overlay;
             overlay.pushRenderTarget(zoomViewRt);
             drawTouchCatchment(overlay, zoom);
+            Ui::Windows::Construction::Construction::drawTouchRemovalSelection(overlay, zoom);
             Ui::Windows::Construction::Signal::drawTouchSelection(overlay, zoom);
         };
 #if !OPENLOCO_PARALLEL_PAINTING

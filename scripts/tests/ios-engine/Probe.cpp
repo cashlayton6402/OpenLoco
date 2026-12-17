@@ -46,6 +46,7 @@ void runGameplayInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wi
 void runMainMenuInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window);
 
 void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
+void runRemovalTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 
 void runCloneTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, OpenLoco::EntityId trainId, const fs::path& user);
 void runObjectTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
@@ -267,9 +268,19 @@ int main(int argc, char** argv)
             SDL_Quit();
             return 0;
         }
+        if (argc == 4 && std::string_view(argv[3]) == "removal")
+        {
+            runRemovalTouchChecks(engine, window, fs::u8path(argv[1]));
+            std::cout << "PASS COMPLETE construction removal probe\n";
+            engine.stop();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 0;
+        }
         if (argc == 3)
         {
             runTouchChecks(engine, window, fs::u8path(argv[1]));
+            runRemovalTouchChecks(engine, window, fs::u8path(argv[1]) / "removal");
         }
         OpenLoco::GameCommands::setUpdatingCompanyId(OpenLoco::CompanyManager::getControllingId());
         auto purchased = OpenLoco::EntityId::null;

@@ -1532,7 +1532,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                         Construction::Signal::removeAtPreview();
                         break;
                     }
-                    if (auto* window = WindowManager::find(WindowType::construction); window && window->currentTab == 0)
+                    if (auto* window = WindowManager::find(WindowType::construction); window && window->currentTab <= 1)
                     {
                         Construction::Construction::removeAtCurrentPos(*window);
                     }
@@ -2558,6 +2558,12 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                 place(widx::mobile_build, self.width - 170, self.height - 62);
                 place(widx::mobile_cancel, self.width - 86, self.height - 62);
                 const auto* construction = WindowManager::find(WindowType::construction);
+                self.disabledWidgets &= ~(1ULL << widx::mobile_remove);
+                if ((construction->currentTab == 1 || (construction->currentTab == 0 && ToolManager::isToolActive(WindowType::construction)))
+                    && !Construction::Construction::hasTouchRemovalTarget())
+                {
+                    self.disabledWidgets |= 1ULL << widx::mobile_remove;
+                }
                 const bool connectedTrack = construction->currentTab == 0 && !Input::hasFlag(Input::Flags::toolActive)
                     && Construction::getConstructionState().trackCost != GameCommands::kFailure;
                 self.disabledWidgets &= ~(1ULL << widx::mobile_build);
@@ -2565,7 +2571,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                 {
                     self.disabledWidgets |= 1ULL << widx::mobile_build;
                 }
-                if (construction->currentTab == 2)
+                if (construction->currentTab == 1 || construction->currentTab == 2)
                 {
                     place(widx::mobile_remove, self.width - 236, self.height - 126, 60, 60);
                 }

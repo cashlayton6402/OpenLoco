@@ -872,6 +872,7 @@ namespace OpenLoco::Ui::Windows::Construction
             {
                 return;
             }
+            Construction::clearTouchRemovalTarget();
 
             if (widgetIndex == widx::tab_station)
             {
@@ -1217,6 +1218,7 @@ namespace OpenLoco::Ui::Windows::Construction
         // 0x0049DD14
         void onClose([[maybe_unused]] Window& self)
         {
+            Construction::clearTouchRemovalTarget();
             removeConstructionGhosts();
             WindowManager::viewportSetVisibility(WindowManager::ViewportVisibility::reset);
             World::mapInvalidateMapSelectionFreeFormTiles();

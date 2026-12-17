@@ -306,6 +306,8 @@ namespace OpenLoco::Ui::Windows::Construction
         void rotateTouchPreview(Window& self, int direction);
         void selectTouchRemovalTarget(int16_t x, int16_t y);
         void clearTouchRemovalTarget();
+        bool hasTouchRemovalTarget();
+        void drawTouchRemovalSelection(Gfx::DrawingContext& ctx, ZoomLevel zoom);
         void selectPosition(Window& self);
         const WindowEventList& getEvents();
     }

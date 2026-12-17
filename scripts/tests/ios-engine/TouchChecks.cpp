@@ -6,6 +6,10 @@
 #include <OpenLoco/Entities/EntityManager.h>
 #include <OpenLoco/Game.h>
 #include <OpenLoco/GameCommands/GameCommands.h>
+#include <OpenLoco/GameCommands/Road/CreateRoad.h>
+#include <OpenLoco/GameCommands/Road/CreateRoadStation.h>
+#include <OpenLoco/GameCommands/Track/CreateTrack.h>
+#include <OpenLoco/GameCommands/Track/CreateTrainStation.h>
 #include <OpenLoco/GameCommands/Vehicles/CloneVehicle.h>
 #include <OpenLoco/GameCommands/Vehicles/VehicleOrderDelete.h>
 #include <OpenLoco/GameCommands/Vehicles/VehicleOrderInsert.h>
@@ -26,6 +30,7 @@
 #include <OpenLoco/Map/StationElement.h>
 #include <OpenLoco/Map/SurfaceElement.h>
 #include <OpenLoco/Map/TileManager.h>
+#include <OpenLoco/Map/Track/TrackData.h>
 #include <OpenLoco/Map/TrackElement.h>
 #include <OpenLoco/Objects/CurrencyObject.h>
 #include <OpenLoco/Objects/IndustryObject.h>
@@ -901,6 +906,206 @@ namespace
         }
         std::cout << "PASS " << (road ? "road" : "track") << " preview, relocation without build/payment, and same-location confirmation\n";
     }
+}
+
+void runRemovalTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    namespace C = Windows::Construction;
+    fs::create_directories(user);
+    Config::get().uiProfile = Config::UiProfile::mobile;
+    App::GameTouch touch;
+    touch.attach(window);
+    WindowManager::closeAllFloatingWindows();
+    Gui::applyUiProfile();
+    SceneManager::setPauseFlag(PauseFlags::player);
+    GameCommands::setUpdatingCompanyId(CompanyManager::getControllingId());
+    // A private, empty patch makes the test independent of the scenario terrain.
+    for (int16_t y = 32; y < 56; ++y)
+    {
+        for (int16_t x = 32; x < 56; ++x)
+        {
+            auto tile = World::TileManager::get(World::TilePos2{ x, y });
+            check(tile.size() == 1, "Removal fixture uses empty terrain");
+            auto* surface = tile.surface();
+            surface->setBaseZ(8);
+            surface->setClearZ(8);
+            surface->setSlope(0);
+            surface->setWater(0);
+        }
+    }
+    uint8_t object = 0;
+    while (object < 8 && ObjectManager::get<TrackObject>(object) == nullptr)
+    {
+        ++object;
+    }
+    check(object < 8, "Rail object available for removal fixture");
+    std::array<World::Pos3, 6> rails;
+    auto pos = World::Pos3{ 44 * 32, 44 * 32, 32 };
+    const auto before = transportCount();
+    for (auto& rail : rails)
+    {
+        rail = pos;
+        GameCommands::TrackPlacementArgs args{};
+        args.pos = pos;
+        args.trackObjectId = object;
+        args.bridge = 0xFF;
+        check(GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure, "Build preexisting rail fixture");
+        pos += World::TrackData::getUnkTrack(0).pos;
+    }
+    ticks(engine);
+    // Use the actual dock icon to open, close and reopen construction.
+    tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+    tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+    check(!WindowManager::find(WindowType::construction), "Dock closes construction");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+    auto* main = WindowManager::getMainWindow();
+    main->viewportZoomSet(ZoomLevel::full, false);
+    main->viewportCentreOnTile(rails.back());
+    main->flags &= ~WindowFlags::scrollingToLocation;
+    main->viewportsUpdatePosition();
+    ticks(engine);
+    const auto pointAt = [&](World::Pos3 p, int offset = 0) {
+        const auto screen = main->viewports[0]->viewportToWindow(World::gameToScreen(p + World::Pos3{ 16, 16, 0 }, WindowManager::getCurrentRotation()));
+        return Ios::TouchPoint{ static_cast<float>(screen.x), static_cast<float>(screen.y + offset) };
+    };
+    const auto stationsAt = [](World::Pos3 p) {
+        int count = 0;
+        for (const auto& entry : World::TileManager::get(p))
+        {
+            count += entry.type() == World::ElementType::station && !entry.isGhost();
+        }
+        return count;
+    };
+    tap(engine, touch, WindowType::construction, WidgetId("tab_station"));
+    auto* construction = WindowManager::find(WindowType::construction);
+    construction->callPrepareDraw();
+    check(construction->widgets[C::Station::widx::rotate].hidden, "Rail stations have no redundant rotation button");
+    for (int i = 0; i < 2; ++i)
+    {
+        GameCommands::TrainStationPlacementArgs args{};
+        args.pos = rails[i];
+        args.trackObjectId = object;
+        args.type = C::getConstructionState().lastSelectedStationType;
+        check(GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure, "Build old rail-station fixture");
+    }
+    queueTap(touch, pointAt(rails[0], 6));
+    ticks(engine);
+    check(C::Construction::hasTouchRemovalTarget(), "Map contact selects an existing rail station");
+    screenshot(user / "rail-station-selected.png");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(stationsAt(rails[0]) == 0 && stationsAt(rails[1]) == 1, "Minus deletes only the selected station module");
+    check(transportCount() == before + 6, "Removing a rail station preserves its underlying rail");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+    tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+    tap(engine, touch, WindowType::construction, WidgetId("tab_station"));
+    queueTap(touch, pointAt(rails[1], 6));
+    ticks(engine);
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(stationsAt(rails[1]) == 0 && transportCount() == before + 6, "Reopened station tab removes an old module without removing track");
+    screenshot(user / "rail-station-removed.png");
+    tap(engine, touch, WindowType::construction, WidgetId("tab_construction"));
+    const auto screen = main->viewports[0]->viewportToWindow(World::gameToScreen(rails.back() + World::Pos3{ 16, 16, 0 }, WindowManager::getCurrentRotation()));
+    queueTap(touch, { static_cast<float>(screen.x), static_cast<float>(screen.y + 6) });
+    ticks(engine);
+    screenshot(user / "old-rail-selected.png");
+    check(transportCount() == before + 6, "Selection alone does not remove rails");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(transportCount() == before + 5, "Reopened minus removes an old rail with a normal finger-sized contact");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(transportCount() == before + 4, "Repeated minus continues along old connected rails without placing a new piece");
+    screenshot(user / "old-rail-removed.png");
+    queueTap(touch, pointAt(rails[0], 6));
+    ticks(engine);
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(transportCount() == before + 3, "A different old rail can be selected while construction is connected");
+    for (int i = 0; i < 3; ++i)
+    {
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    }
+    check(transportCount() == before, "Deletion continues from either end of an old rail chain");
+    std::cout << "PASS old rail removal from both ends, repeated minus, rail-station removal, and hidden station rotation\n";
+    for (int8_t zoom = ZoomLevel::full; zoom <= ZoomLevel::eighth; ++zoom)
+    {
+        tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+        tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+        GameCommands::TrackPlacementArgs args{};
+        args.pos = rails[2];
+        args.trackObjectId = object;
+        args.rotation = zoom;
+        args.bridge = 0xFF;
+        check(GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure, "Build independent rail selection fixture");
+        main->viewportZoomSet(ZoomLevel{ zoom }, false);
+        main->viewportCentreOnTile(args.pos);
+        main->flags &= ~WindowFlags::scrollingToLocation;
+        main->viewportsUpdatePosition();
+        ticks(engine);
+        queueTap(touch, pointAt(args.pos + World::Pos3{ 0, 64, 0 }));
+        ticks(engine);
+        check(!C::Construction::hasTouchRemovalTarget(), "Empty terrain never selects a neighbouring rail for removal");
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+        check(transportCount() == before + 1, "Minus on empty terrain does not delete a previous target");
+        queueTap(touch, pointAt(args.pos, std::max(1, 12 >> zoom)));
+        ticks(engine);
+        check(C::Construction::hasTouchRemovalTarget(), "Tile-sized rail target works at every native zoom and orientation");
+        screenshot(user / ("old-rail-zoom-" + std::to_string(zoom) + ".png"));
+        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+        check(transportCount() == before, "Minus removes the selected old rail at every zoom and orientation");
+    }
+    std::cout << "PASS tile-sized rail targets at full, half, quarter and eighth zoom, all four orientations, and empty-tile safety\n";
+    tap(engine, touch, WindowType::topToolbar, WidgetId("road_menu"));
+    const auto road = C::getConstructionState().trackType & 0x7F;
+    const World::Pos3 roadPos{ 44 * 32, 48 * 32, 32 };
+    GameCommands::RoadPlacementArgs roadArgs{};
+    roadArgs.pos = roadPos;
+    roadArgs.roadObjectId = road;
+    roadArgs.bridge = 0xFF;
+    check(GameCommands::doCommand(roadArgs, GameCommands::Flags::apply) != GameCommands::kFailure, "Build old road fixture");
+    tap(engine, touch, WindowType::construction, WidgetId("tab_station"));
+    GameCommands::RoadStationPlacementArgs stopArgs{};
+    stopArgs.pos = roadPos;
+    stopArgs.roadObjectId = road;
+    stopArgs.type = C::getConstructionState().lastSelectedStationType;
+    check(GameCommands::doCommand(stopArgs, GameCommands::Flags::apply) != GameCommands::kFailure, "Build old road-station fixture");
+    main->viewportZoomSet(ZoomLevel::full, false);
+    main->viewportCentreOnTile(roadPos);
+    main->flags &= ~WindowFlags::scrollingToLocation;
+    main->viewportsUpdatePosition();
+    ticks(engine);
+    queueTap(touch, pointAt(roadPos, 6));
+    ticks(engine);
+    screenshot(user / "road-station-selected.png");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(stationsAt(roadPos) == 0 && transportCount() == before + 1, "Road-station removal preserves the road");
+    tap(engine, touch, WindowType::construction, WidgetId("tab_construction"));
+    queueTap(touch, pointAt(roadPos, 6));
+    ticks(engine);
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(transportCount() == before, "The same minus action removes an old road after its station is removed");
+    std::cout << "PASS road-station and road removal through raw touch\n";
+    tap(engine, touch, WindowType::topToolbar, WidgetId("railroad_menu"));
+    GameCommands::TrackPlacementArgs curve{};
+    curve.pos = rails[2];
+    curve.trackObjectId = object;
+    curve.trackId = 4; // A multi-tile small curve.
+    curve.bridge = 0xFF;
+    check(GameCommands::doCommand(curve, GameCommands::Flags::apply) != GameCommands::kFailure, "Build old multi-tile curve fixture");
+    const auto pieces = World::TrackData::getTrackPiece(curve.trackId);
+    const auto& part = pieces.back();
+    const auto selected = curve.pos + World::Pos3{ part.x, part.y, part.z };
+    main->viewportCentreOnTile(selected);
+    main->flags &= ~WindowFlags::scrollingToLocation;
+    main->viewportsUpdatePosition();
+    ticks(engine);
+    queueTap(touch, pointAt(selected, 6));
+    ticks(engine);
+    screenshot(user / "old-curve-selected.png");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+    check(transportCount() == before, "Selecting a non-origin tile removes the whole old curve at the correct origin");
+    std::cout << "PASS multi-tile curve removal from a non-origin tile\n";
+    touch.detach();
+    WindowManager::closeAllFloatingWindows();
 }
 
 void runGameplayInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window)

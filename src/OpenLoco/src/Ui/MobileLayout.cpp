@@ -945,7 +945,7 @@ namespace OpenLoco::Ui::MobileLayout
             {
                 place(w, WidgetId("station"), 76, bottom - 64, 270, 56);
                 place(w, WidgetId("station_dropdown"), 348, bottom - 64, 52, 56);
-                place(w, WidgetId("rotate"), w.width - 252, w.height - 64, 60, 60);
+                w.widgets[C::Station::widx::rotate].hidden = true;
                 w.widgets[C::Station::widx::image].hidden = true;
             }
             else if (w.currentTab == 2)

@@ -1,9 +1,13 @@
 #include "Audio/Audio.h"
+#include "GameCommands/Airports/RemoveAirport.h"
+#include "GameCommands/Docks/RemovePort.h"
 #include "GameCommands/GameCommands.h"
 #include "GameCommands/Road/CreateRoad.h"
 #include "GameCommands/Road/RemoveRoad.h"
+#include "GameCommands/Road/RemoveRoadStation.h"
 #include "GameCommands/Track/CreateTrack.h"
 #include "GameCommands/Track/RemoveTrack.h"
+#include "GameCommands/Track/RemoveTrainStation.h"
 #include "GameState.h"
 #include "Graphics/ImageIds.h"
 #include "Graphics/RenderTarget.h"
@@ -13,6 +17,7 @@
 #include "Localisation/StringIds.h"
 #include "Map/MapSelection.h"
 #include "Map/RoadElement.h"
+#include "Map/StationElement.h"
 #include "Map/SurfaceElement.h"
 #include "Map/TileElementEntry.h"
 #include "Map/TileManager.h"
@@ -41,6 +46,7 @@
 #include "Ui/Windows/Construction/Construction.h"
 #include "World/CompanyManager.h"
 #include "World/Station.h"
+#include <limits>
 
 using namespace OpenLoco::World;
 using namespace OpenLoco::World::TileManager;
@@ -62,37 +68,281 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
         World::Pos3 pos;
         uint8_t rotation, piece, index, object;
         bool road;
+        std::optional<StationType> station;
+        World::Pos3 continuation{};
+        uint8_t continuationRotation{};
+        World::Pos3 alternateContinuation{};
+        uint8_t alternateRotation{};
     };
     static std::optional<TouchRemovalTarget> _touchRemovalTarget;
 
-    void clearTouchRemovalTarget() { _touchRemovalTarget.reset(); }
-
-    void selectTouchRemovalTarget(int16_t x, int16_t y)
+    void clearTouchRemovalTarget()
     {
-        _touchRemovalTarget.reset();
-        removeConstructionGhosts();
-        const bool road = (getConstructionState().trackType & 0x80) != 0;
-        const auto filter = road ? ViewportInteraction::InteractionItemFlags::roadAndTram : ViewportInteraction::InteractionItemFlags::track;
-        const auto hit = ViewportInteraction::getMapCoordinatesFromPos(x, y, ~filter).first;
-        if ((road && hit.type != ViewportInteraction::InteractionItem::road) || (!road && hit.type != ViewportInteraction::InteractionItem::track))
+        if (_touchRemovalTarget)
         {
-            return;
+            Gfx::invalidateScreen();
+            _touchRemovalTarget.reset();
+        }
+    }
+
+    static std::optional<TouchRemovalTarget> removalTarget(const ViewportInteraction::InteractionArg& hit)
+    {
+        if (hit.type == ViewportInteraction::InteractionItem::noInteraction)
+        {
+            return std::nullopt;
         }
         auto* entry = reinterpret_cast<World::TileElementEntry*>(hit.object);
-        if (road)
+        if (hit.type == ViewportInteraction::InteractionItem::road)
         {
             const auto* el = entry->as<RoadElement>();
             if (el && !el->isGhost())
             {
-                _touchRemovalTarget = TouchRemovalTarget{ World::Pos3(hit.pos, el->baseHeight()), el->rotation(), el->roadId(), el->sequenceIndex(), el->roadObjectId(), true };
+                return TouchRemovalTarget{ World::Pos3(hit.pos, el->baseHeight()), el->rotation(), el->roadId(), el->sequenceIndex(), el->roadObjectId(), true, std::nullopt };
             }
         }
-        else
+        else if (hit.type == ViewportInteraction::InteractionItem::track)
         {
             const auto* el = entry->as<TrackElement>();
             if (el && !el->isGhost())
             {
-                _touchRemovalTarget = TouchRemovalTarget{ World::Pos3(hit.pos, el->baseHeight()), el->rotation(), el->trackId(), el->sequenceIndex(), el->trackObjectId(), false };
+                return TouchRemovalTarget{ World::Pos3(hit.pos, el->baseHeight()), el->rotation(), el->trackId(), el->sequenceIndex(), el->trackObjectId(), false, std::nullopt };
+            }
+        }
+        else if (hit.type == ViewportInteraction::InteractionItem::trainStation || hit.type == ViewportInteraction::InteractionItem::roadStation || hit.type == ViewportInteraction::InteractionItem::airport || hit.type == ViewportInteraction::InteractionItem::dock)
+        {
+            const auto* station = entry->as<StationElement>();
+            if (!station || station->isGhost())
+            {
+                return std::nullopt;
+            }
+            if (station->stationType() == StationType::trainStation)
+            {
+                const auto* rail = entry->prev()->as<TrackElement>();
+                if (rail && !rail->isGhost())
+                {
+                    return TouchRemovalTarget{ World::Pos3(hit.pos, rail->baseHeight()), rail->rotation(), rail->trackId(), rail->sequenceIndex(), rail->trackObjectId(), false, station->stationType() };
+                }
+            }
+            else if (station->stationType() == StationType::roadStation)
+            {
+                const auto* road = entry->prev()->as<RoadElement>();
+                if (road && !road->isGhost())
+                {
+                    return TouchRemovalTarget{ World::Pos3(hit.pos, road->baseHeight()), road->rotation(), road->roadId(), road->sequenceIndex(), road->roadObjectId(), true, station->stationType() };
+                }
+            }
+            else
+            {
+                const auto pos = station->stationType() == StationType::docks ? hit.pos - World::kOffsets[station->sequenceIndex()] : hit.pos;
+                return TouchRemovalTarget{ World::Pos3(pos, station->baseHeight()), station->rotation(), 0, 0, station->objectId(), false, station->stationType() };
+            }
+        }
+        return std::nullopt;
+    }
+
+    bool hasTouchRemovalTarget()
+    {
+        const auto* window = WindowManager::find(WindowType::construction);
+        return _touchRemovalTarget && window && window->currentTab == (_touchRemovalTarget->station ? 1 : 0);
+    }
+
+    void selectTouchRemovalTarget(int16_t x, int16_t y)
+    {
+        clearTouchRemovalTarget();
+        removeConstructionGhosts();
+        const auto* window = WindowManager::find(WindowType::construction);
+        if (!window || window->currentTab > 1)
+        {
+            return;
+        }
+        const bool station = window->currentTab == 1;
+        const bool road = (getConstructionState().trackType & 0x80) != 0;
+        const auto filter = station ? ViewportInteraction::InteractionItemFlags::station
+            : road                  ? ViewportInteraction::InteractionItemFlags::roadAndTram
+                                    : ViewportInteraction::InteractionItemFlags::track;
+        auto [hit, viewport] = ViewportInteraction::getMapCoordinatesFromPos(x, y, ~filter);
+        _touchRemovalTarget = removalTarget(hit);
+        if (!_touchRemovalTarget)
+        {
+            // A finger targets the tile diamond, not individual opaque rail
+            // pixels. Check neighbouring surface tiles too: at wide zoom the
+            // inverse projection can round a contact into the adjoining tile.
+            if (const auto surface = ViewportInteraction::getSurfaceLocFromUi({ x, y }))
+            {
+                viewport = surface->second;
+                const auto tilePos = World::toWorldSpace(World::toTileSpace(surface->first));
+                std::optional<TouchRemovalTarget> candidate;
+                int bestDistance = std::numeric_limits<int>::max();
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    for (int dx = -1; dx <= 1; ++dx)
+                    {
+                        const auto pos = tilePos + World::Pos2{ static_cast<int16_t>(dx * 32), static_cast<int16_t>(dy * 32) };
+                        if (!World::validCoords(pos))
+                        {
+                            continue;
+                        }
+                        const auto tile = TileManager::get(pos);
+                        for (auto& entry : tile)
+                        {
+                            const auto type = entry.type();
+                            if ((station && type != ElementType::station) || (!station && type != (road ? ElementType::road : ElementType::track)))
+                            {
+                                continue;
+                            }
+                            auto kind = road ? ViewportInteraction::InteractionItem::road : ViewportInteraction::InteractionItem::track;
+                            if (station)
+                            {
+                                const auto stationType = entry.as<StationElement>()->stationType();
+                                kind = stationType == StationType::trainStation ? ViewportInteraction::InteractionItem::trainStation
+                                    : stationType == StationType::roadStation   ? ViewportInteraction::InteractionItem::roadStation
+                                    : stationType == StationType::airport       ? ViewportInteraction::InteractionItem::airport
+                                                                                : ViewportInteraction::InteractionItem::dock;
+                            }
+                            ViewportInteraction::InteractionArg tileHit{};
+                            tileHit.pos = pos;
+                            tileHit.object = &entry;
+                            tileHit.type = kind;
+                            auto target = removalTarget(tileHit);
+                            // Elevated/tunnel pieces still require a sprite hit.
+                            if (!target || !tile.surface() || std::abs(target->pos.z - tile.surface()->baseHeight()) > 16)
+                            {
+                                continue;
+                            }
+                            const auto project = [&](World::Pos3 p) { return viewport->viewportToWindow(World::gameToScreen(p, viewport->getRotation())); };
+                            const auto centre = project(World::Pos3{ pos, target->pos.z } + World::Pos3{ 16, 16, 0 });
+                            const auto a = project(World::Pos3{ pos, target->pos.z });
+                            const auto b = project(World::Pos3{ pos, target->pos.z } + World::Pos3{ 32, 0, 0 });
+                            const int halfWidth = std::max(1, std::abs(a.x - b.x));
+                            const int halfHeight = std::max(1, std::abs(a.y - b.y));
+                            const int distance = std::abs(x - centre.x) * halfHeight + std::abs(y - centre.y) * halfWidth;
+                            // One pixel of tolerance handles integer projection
+                            // without selecting rails beyond the touched tile.
+                            if (distance > halfWidth * halfHeight + std::max(halfWidth, halfHeight) || distance > bestDistance)
+                            {
+                                continue;
+                            }
+                            if (distance == bestDistance)
+                            {
+                                candidate.reset(); // Overlapping pieces need an exact sprite hit.
+                            }
+                            else
+                            {
+                                bestDistance = distance;
+                                candidate = target;
+                            }
+                        }
+                    }
+                }
+                _touchRemovalTarget = candidate;
+            }
+        }
+        if (_touchRemovalTarget)
+        {
+            const auto& state = getConstructionState();
+            const auto& target = *_touchRemovalTarget;
+            const auto stationType = (state.byte_1136063 & 0x80) ? StationType::airport
+                : (state.byte_1136063 & 0x40)                    ? StationType::docks
+                : road                                           ? StationType::roadStation
+                                                                 : StationType::trainStation;
+            if (station ? target.station != stationType : target.road != road || target.object != (state.trackType & 0x7F))
+            {
+                clearTouchRemovalTarget();
+            }
+            else
+            {
+                Gfx::invalidateScreen();
+            }
+        }
+        if (!_touchRemovalTarget || station || !viewport)
+        {
+            return;
+        }
+        auto& target = *_touchRemovalTarget;
+        const auto pieces = target.road ? TrackData::getRoadPiece(target.piece) : TrackData::getTrackPiece(target.piece);
+        const auto& selected = pieces[target.index];
+        const auto origin = target.pos - World::Pos3(Math::Vector::rotate(World::Pos2{ selected.x, selected.y }, target.rotation), selected.z);
+        const auto direction = (target.piece << 3) | target.rotation;
+        const auto& size = target.road ? TrackData::getUnkRoad(direction) : TrackData::getUnkTrack(direction);
+        auto& state = getConstructionState();
+        state.nextTile = origin + size.pos;
+        state.nextTileRotation = size.rotationEnd;
+        state.previousTileRotation = World::kReverseRotation[size.rotationBegin];
+        state.previousTile = origin;
+        if (state.previousTileRotation < 12)
+        {
+            state.previousTile += World::Pos3{ World::kRotationOffset[state.previousTileRotation], 0 };
+        }
+        const bool next = Common::isPointCloserToNextOrPreviousTile({ x, y }, *viewport);
+        const auto& removalSize = target.road ? TrackData::getUnkRoad(direction | (next ? 0 : 4)) : TrackData::getUnkTrack(direction | (next ? 0 : 4));
+        target.continuation = (next ? state.nextTile : state.previousTile) - removalSize.pos;
+        target.continuationRotation = removalSize.rotationBegin;
+        const auto& alternateSize = target.road ? TrackData::getUnkRoad(direction | (next ? 4 : 0)) : TrackData::getUnkTrack(direction | (next ? 4 : 0));
+        target.alternateContinuation = (next ? state.previousTile : state.nextTile) - alternateSize.pos;
+        target.alternateRotation = alternateSize.rotationBegin;
+        Gfx::invalidateScreen();
+    }
+
+    static bool hasPreviousConnection(World::Pos3 pos, uint8_t rotation, const TouchRemovalTarget& target)
+    {
+        uint16_t direction = 4 | (rotation & 3);
+        if (!target.road)
+        {
+            if (rotation >= 12)
+            {
+                direction |= 1 << 3;
+                pos += World::Pos3{ World::kRotationOffset[rotation], 0 };
+            }
+            else if (rotation >= 8)
+            {
+                direction |= 27 << 3;
+            }
+            else if (rotation >= 4)
+            {
+                direction |= 26 << 3;
+            }
+            const auto end = World::Track::getTrackConnectionEnd(pos, direction);
+            return !World::Track::getTrackConnections(end.nextPos, end.nextRotation, CompanyManager::getControllingId(), target.object, 0, 0).connections.empty();
+        }
+        const auto end = World::Track::getRoadConnectionEnd(pos, direction);
+        return !World::Track::getRoadConnections(end.nextPos, end.nextRotation, CompanyManager::getControllingId(), target.object, 0, 0).connections.empty();
+    }
+
+    void drawTouchRemovalSelection(Gfx::DrawingContext& ctx, ZoomLevel zoom)
+    {
+        if (!Ui::isMobileUi() || !hasTouchRemovalTarget())
+        {
+            return;
+        }
+        const auto& target = *_touchRemovalTarget;
+        const auto rotation = WindowManager::getCurrentRotation();
+        const auto ink = Colours::getShade(Colour::yellow, 9);
+        const auto outline = [&](const World::Pos3& tile) {
+            const World::Pos3 offsets[] = { { 0, 0, 0 }, { 32, 0, 0 }, { 32, 32, 0 }, { 0, 32, 0 } };
+            std::array<Point, 4> points;
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto point = World::gameToScreen(tile + offsets[i], rotation);
+                points[i] = { zoom.applyInversedTo(point.x), zoom.applyInversedTo(point.y) };
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                ctx.drawLine(points[i], points[(i + 1) % 4], ink);
+                ctx.drawLine(points[i] + Point{ 0, 1 }, points[(i + 1) % 4] + Point{ 0, 1 }, ink);
+            }
+        };
+        if (target.station == StationType::airport || target.station == StationType::docks)
+        {
+            outline(target.pos);
+        }
+        else
+        {
+            const auto pieces = target.road ? TrackData::getRoadPiece(target.piece) : TrackData::getTrackPiece(target.piece);
+            const auto& selected = pieces[target.index];
+            const auto origin = target.pos - World::Pos3(Math::Vector::rotate(World::Pos2{ selected.x, selected.y }, target.rotation), selected.z);
+            for (const auto& piece : pieces)
+            {
+                outline(origin + World::Pos3(Math::Vector::rotate(World::Pos2{ piece.x, piece.y }, target.rotation), piece.z));
             }
         }
     }
@@ -3573,6 +3823,7 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
 
     void buildAtCurrentPos(Window& self)
     {
+        clearTouchRemovalTarget();
         if (self.currentTab != Common::widx::tab_construction - Common::widx::tab_construction)
         {
             return;
@@ -3587,17 +3838,49 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
 
     void removeAtCurrentPos(Window& self)
     {
-        if (self.currentTab != 0)
+        if (self.currentTab > 1)
         {
             return;
         }
-        if (Ui::isMobileUi() && ToolManager::isToolActive(self.type, self.number) && _touchRemovalTarget)
+        if (Ui::isMobileUi() && hasTouchRemovalTarget())
         {
             const auto target = *_touchRemovalTarget;
             removeConstructionGhosts();
-            GameCommands::setErrorTitle(StringIds::error_cant_remove_this);
+            GameCommands::setErrorTitle(target.station ? StringIds::cant_remove_station : StringIds::error_cant_remove_this);
             uint32_t result;
-            if (target.road)
+            if (target.station == StationType::airport)
+            {
+                GameCommands::AirportRemovalArgs args;
+                args.pos = target.pos;
+                result = GameCommands::doCommand(args, GameCommands::Flags::apply);
+            }
+            else if (target.station == StationType::docks)
+            {
+                GameCommands::PortRemovalArgs args;
+                args.pos = target.pos;
+                result = GameCommands::doCommand(args, GameCommands::Flags::apply);
+            }
+            else if (target.station == StationType::roadStation)
+            {
+                GameCommands::RoadStationRemovalArgs args;
+                args.pos = target.pos;
+                args.rotation = target.rotation;
+                args.roadId = target.piece;
+                args.index = target.index;
+                args.roadObjectId = target.object;
+                result = GameCommands::doCommand(args, GameCommands::Flags::apply);
+            }
+            else if (target.station == StationType::trainStation)
+            {
+                GameCommands::TrainStationRemovalArgs args;
+                args.pos = target.pos;
+                args.rotation = target.rotation;
+                args.trackId = target.piece;
+                args.index = target.index;
+                args.type = target.object;
+                result = GameCommands::doCommand(args, GameCommands::Flags::apply);
+            }
+            else if (target.road)
             {
                 GameCommands::RoadRemovalArgs args;
                 args.pos = target.pos;
@@ -3619,11 +3902,36 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
             }
             if (result != GameCommands::kFailure)
             {
-                _touchRemovalTarget.reset();
+                clearTouchRemovalTarget();
+                Ui::setTouchBuildPreview(false);
+                Ui::setTouchToolPosition(std::nullopt);
+                Ui::setTouchStationTarget(std::nullopt);
+                Ui::takeTouchToolTarget();
+                Audio::playSound(Audio::SoundId::demolish, Audio::ChannelId::effects, GameCommands::getPosition());
+                if (!target.station)
+                {
+                    // Rejoin the native backwards-removal cursor without
+                    // requiring the player to build an extra connecting piece.
+                    ToolManager::toolCancel();
+                    auto& state = getConstructionState();
+                    state.trackType = target.object | (target.road ? 0x80 : 0);
+                    const bool alternate = !hasPreviousConnection(target.continuation, target.continuationRotation, target)
+                        && hasPreviousConnection(target.alternateContinuation, target.alternateRotation, target);
+                    const auto pos = alternate ? target.alternateContinuation : target.continuation;
+                    state.x = pos.x;
+                    state.y = pos.y;
+                    state.constructionZ = pos.z;
+                    state.constructionRotation = alternate ? target.alternateRotation : target.continuationRotation;
+                    state.constructionHover = false;
+                    state.byte_113607E = 1;
+                    state.lastSelectedTrackPiece = 0;
+                    state.lastSelectedTrackGradient = 0;
+                    activateSelectedConstructionWidgets();
+                }
             }
             return;
         }
-        if (!ToolManager::isToolActive(self.type, self.number))
+        if (self.currentTab == 0 && !ToolManager::isToolActive(self.type, self.number))
         {
             self.callOnMouseUp(widx::remove, self.widgets[widx::remove].id);
         }
