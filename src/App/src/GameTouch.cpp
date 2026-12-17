@@ -174,6 +174,8 @@ namespace OpenLoco::App
         _mobilePreview.reset();
         _mobileMapAnchor.reset();
         Ui::takeTouchToolTarget();
+        Windows::Construction::Construction::clearTouchRemovalTarget();
+        Windows::Construction::Signal::clearTouchSelection();
         Ui::setTouchStationTarget(std::nullopt);
         Ui::setTouchBuildPreview(false);
         Ui::setTouchToolPosition(std::nullopt);
@@ -229,6 +231,7 @@ namespace OpenLoco::App
                             // An explicit map target is free placement, even if
                             // the desktop state still refers to a previous end.
                             Windows::Construction::getConstructionState().constructionHover = true;
+                            Windows::Construction::Construction::selectTouchRemovalTarget(point.x, point.y);
                         }
                         tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, point.x, point.y);
                         const auto flag = tool->currentTab == 0 ? Windows::Construction::GhostVisibilityFlags::track
@@ -241,8 +244,8 @@ namespace OpenLoco::App
                         if (visible)
                         {
                             const auto& state = Windows::Construction::getConstructionState();
-                            _mobileMapAnchor = (tool->currentTab == 0 ? state.ghostTrackPos : tool->currentTab == 1 ? state.stationGhostPos
-                                                                                                                    : state.signalGhostPos)
+                            _mobileMapAnchor = (tool->currentTab == 0 ? state.ghostRemovalTrackPos : tool->currentTab == 1 ? state.stationGhostPos
+                                                                                                                           : state.signalGhostPos)
                                 + World::Pos3{ 16, 16, 0 };
                         }
                         return;
@@ -415,7 +418,14 @@ namespace OpenLoco::App
                 Ui::setTouchToolPosition(anchor);
                 if (auto* active = ToolManager::toolGetActiveWindow())
                 {
-                    active->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, anchor.x, anchor.y);
+                    if (active->currentTab == 0 && _mobileMapAnchor)
+                    {
+                        Windows::Construction::Construction::refreshTouchPreview(*_mobileMapAnchor - World::Pos3{ 16, 16, 0 });
+                    }
+                    else
+                    {
+                        active->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, anchor.x, anchor.y);
+                    }
                     const auto flag = active->currentTab == 0 ? Windows::Construction::GhostVisibilityFlags::track
                         : active->currentTab == 1             ? Windows::Construction::GhostVisibilityFlags::station
                                                               : Windows::Construction::GhostVisibilityFlags::signal;
@@ -439,7 +449,14 @@ namespace OpenLoco::App
                 if (!Windows::Construction::Common::hasGhostVisibilityFlag(flag))
                 {
                     const auto scale = Config::get().scaleFactor;
-                    active->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, _mobilePreview->x / scale, _mobilePreview->y / scale);
+                    if (active->currentTab == 0 && _mobileMapAnchor)
+                    {
+                        Windows::Construction::Construction::refreshTouchPreview(*_mobileMapAnchor - World::Pos3{ 16, 16, 0 });
+                    }
+                    else
+                    {
+                        active->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, _mobilePreview->x / scale, _mobilePreview->y / scale);
+                    }
                     Ui::setTouchBuildPreview(Windows::Construction::Common::hasGhostVisibilityFlag(flag));
                 }
             }
@@ -469,8 +486,10 @@ namespace OpenLoco::App
             const auto anchor = *_mobilePreview;
             const auto scale = Config::get().scaleFactor;
             const Point point{ static_cast<int32_t>(anchor.x / scale), static_cast<int32_t>(anchor.y / scale) };
+            const auto* toolWindow = ToolManager::toolGetActiveWindow();
+            const bool anchoredTrack = toolWindow && toolWindow->type == WindowType::construction && toolWindow->currentTab == 0 && _mobileMapAnchor;
             const auto* target = WindowManager::findAt(point);
-            if (target == nullptr || target->type != WindowType::main)
+            if (!anchoredTrack && (target == nullptr || target->type != WindowType::main))
             {
                 clearPreview();
                 return;
@@ -480,9 +499,16 @@ namespace OpenLoco::App
             // availability, funds and placement validation.
             if (auto* tool = ToolManager::toolGetActiveWindow())
             {
-                tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, point.x, point.y);
-                button(anchor, true);
-                button(anchor, false);
+                if (anchoredTrack)
+                {
+                    Windows::Construction::Construction::buildTouchPreview(*tool);
+                }
+                else
+                {
+                    tool->callToolUpdate(ToolManager::getToolWidgetIndex(), WidgetId::none, point.x, point.y);
+                    button(anchor, true);
+                    button(anchor, false);
+                }
             }
             _mobilePreview.reset();
             _mobileMapAnchor.reset();
@@ -501,6 +527,16 @@ namespace OpenLoco::App
             std::vector<TouchAction> actions;
             if (event.type == SDL_EVENT_FINGER_DOWN)
             {
+                if (auto* main = WindowManager::getMainWindow(); main && Windows::Main::viewportIsFocusedOnAnyEntity(*main))
+                {
+                    // Any contact releases tracking before taps, drags or pinches
+                    // are handled. Start the gesture from the current camera.
+                    auto& view = main->viewportConfigurations[0];
+                    view.viewportTargetSprite = EntityId::null;
+                    view.savedViewX = main->viewports[0]->viewX;
+                    view.savedViewY = main->viewports[0]->viewY;
+                    main->flags &= ~WindowFlags::scrollingToLocation;
+                }
                 if (!_gestures.active())
                 {
                     pick(point);

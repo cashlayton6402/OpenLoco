@@ -1532,7 +1532,7 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                         Construction::Signal::removeAtPreview();
                         break;
                     }
-                    if (auto* window = WindowManager::find(WindowType::construction); window && window->currentTab == 0 && !Input::hasFlag(Input::Flags::toolActive))
+                    if (auto* window = WindowManager::find(WindowType::construction); window && window->currentTab == 0)
                     {
                         Construction::Construction::removeAtCurrentPos(*window);
                     }
@@ -2149,6 +2149,15 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
         }
         if (const auto* construction = WindowManager::find(WindowType::construction))
         {
+            if (construction->currentTab == 2)
+            {
+                if (const auto signal = Construction::Signal::selectedSignalName())
+                {
+                    FormatArguments selected{};
+                    selected.push(*signal);
+                    MobileTheme::hudText(ctx, { self.width - 360, self.height - 176 }, 348, StringIds::touch_selected_signal, selected, Colour::yellow);
+                }
+            }
             const auto& state = Construction::getConstructionState();
             const auto cost = construction->currentTab == 1 ? state.stationCost : construction->currentTab == 2 ? state.signalCost
                 : construction->currentTab == 3                                                                 ? state.modCost

@@ -3,11 +3,16 @@
 #include "GameCommands/Track/CreateSignalsAuto.h"
 #include "GameCommands/Track/RemoveSignalsAuto.h"
 #include "Graphics/ImageIds.h"
+#include "Graphics/RenderTarget.h"
 #include "Graphics/TextRenderer.h"
 #include "Input.h"
 #include "Localisation/FormatArguments.hpp"
 #include "Localisation/StringIds.h"
+#include "Map/SignalElement.h"
+#include "Map/Tile.h"
 #include "Map/TileElementEntry.h"
+#include "Map/TileManager.h"
+#include "Map/Track/TrackData.h"
 #include "Map/TrackElement.h"
 #include "Objects/ObjectManager.h"
 #include "Objects/TrackObject.h"
@@ -24,6 +29,7 @@
 #include "Ui/Widgets/LabelWidget.h"
 #include "Ui/Widgets/StepperWidget.h"
 #include "Ui/Windows/Construction/Construction.h"
+#include <OpenLoco/Math/Vector.hpp>
 
 using namespace OpenLoco::World;
 using namespace OpenLoco::World::TileManager;
@@ -363,6 +369,88 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
         Audio::playSound(Audio::SoundId::construct, Audio::ChannelId::effects, GameCommands::getPosition());
     }
 
+    void clearTouchSelection() { _touchSignalTarget.reset(); }
+
+    std::optional<StringId> selectedSignalName()
+    {
+        if (!_touchSignalTarget)
+        {
+            return std::nullopt;
+        }
+        const auto& target = *_touchSignalTarget;
+        for (const auto& entry : TileManager::get(target.pos))
+        {
+            const auto* track = entry.as<TrackElement>();
+            if (!track || track->isGhost() || !track->hasSignal() || track->baseHeight() != target.pos.z
+                || track->rotation() != target.rotation || track->trackId() != target.trackId || track->sequenceIndex() != target.index
+                || track->trackObjectId() != target.trackObjType)
+            {
+                continue;
+            }
+            const auto* signal = entry.next()->as<SignalElement>();
+            if (!signal)
+            {
+                continue;
+            }
+            if (signal->getLeft().hasSignal() && !signal->isLeftGhost())
+            {
+                return ObjectManager::get<TrainSignalObject>(signal->getLeft().signalObjectId())->name;
+            }
+            if (signal->getRight().hasSignal() && !signal->isRightGhost())
+            {
+                return ObjectManager::get<TrainSignalObject>(signal->getRight().signalObjectId())->name;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void drawTouchSelection(Gfx::DrawingContext& ctx, ZoomLevel zoom)
+    {
+        const auto* window = WindowManager::find(WindowType::construction);
+        if (!Ui::isMobileUi() || !window || window->currentTab != 2 || !selectedSignalName())
+        {
+            return;
+        }
+        const auto& target = *_touchSignalTarget;
+        const auto pieces = TrackData::getTrackPiece(target.trackId);
+        if (target.index >= pieces.size())
+        {
+            return;
+        }
+        const auto& selected = pieces[target.index];
+        const auto origin = target.pos - World::Pos3(Math::Vector::rotate(World::Pos2{ selected.x, selected.y }, target.rotation), selected.z);
+        const auto rotation = WindowManager::getCurrentRotation();
+        const auto ink = Colours::getShade(Colour::yellow, 9);
+        for (const auto& piece : pieces)
+        {
+            const auto tile = origin + World::Pos3(Math::Vector::rotate(World::Pos2{ piece.x, piece.y }, target.rotation), piece.z);
+            const World::Pos3 offsets[] = { { 0, 0, 0 }, { 32, 0, 0 }, { 32, 32, 0 }, { 0, 32, 0 } };
+            std::array<Point, 4> points;
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto point = World::gameToScreen(tile + offsets[i], rotation);
+                points[i] = { zoom.applyInversedTo(point.x), zoom.applyInversedTo(point.y) };
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                ctx.drawLine(points[i], points[(i + 1) % 4], ink);
+                ctx.drawLine(points[i] + Point{ 0, 1 }, points[(i + 1) % 4] + Point{ 0, 1 }, ink);
+            }
+        }
+        // Keep a tiny signal selection visible even at the widest zoom.
+        const auto point = World::gameToScreen(target.pos + World::Pos3{ 16, 16, 0 }, rotation);
+        const Point centre{ zoom.applyInversedTo(point.x), zoom.applyInversedTo(point.y) };
+        for (const int sx : { -1, 1 })
+        {
+            for (const int sy : { -1, 1 })
+            {
+                const auto corner = centre + Point{ sx * 20, sy * 20 };
+                ctx.drawLine(corner, corner - Point{ sx * 8, 0 }, ink);
+                ctx.drawLine(corner, corner - Point{ 0, sy * 8 }, ink);
+            }
+        }
+    }
+
     void removeAtPreview()
     {
         if (!_touchSignalTarget)
@@ -379,7 +467,10 @@ namespace OpenLoco::Ui::Windows::Construction::Signal
         args.trackObjType = target.trackObjType;
         args.step = 0;
         removeConstructionGhosts();
-        GameCommands::doCommand(args, GameCommands::Flags::apply);
+        if (GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure)
+        {
+            clearTouchSelection();
+        }
     }
 
     // 0x0049E499

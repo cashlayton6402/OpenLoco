@@ -1259,7 +1259,9 @@ namespace OpenLoco::Ui::Windows::Construction::Station
         Common::repositionTabs(self);
 
         // Following information is only calculated when a ghost has been placed
-        if (!Common::hasGhostVisibilityFlag(GhostVisibilityFlags::station))
+        // Mobile lays it out separately. Resizing here repeatedly invalidates
+        // the full-screen mobile panel while its dirty regions are being drawn.
+        if (!Common::hasGhostVisibilityFlag(GhostVisibilityFlags::station) || Ui::isMobileUi())
         {
             return;
         }

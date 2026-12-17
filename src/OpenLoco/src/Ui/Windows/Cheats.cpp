@@ -10,6 +10,7 @@
 #include "Localisation/Formatting.h"
 #include "Localisation/StringIds.h"
 #include "Localisation/StringManager.h"
+#include "Objects/CurrencyObject.h"
 #include "Objects/InterfaceSkinObject.h"
 #include "Objects/ObjectManager.h"
 #include "Scenario/Scenario.h"
@@ -436,7 +437,10 @@ namespace OpenLoco::Ui::Windows::Cheats
             }
             if (id == Widx::kCashStepValue && value >= 0 && value <= INT32_MAX)
             {
-                _cashIncreaseStep = value;
+                // The textbox is in the displayed currency, while commands use
+                // the game's base currency (e.g. dollars display at twice that).
+                const auto* currency = ObjectManager::get<CurrencyObject>();
+                _cashIncreaseStep = value / (1LL << currency->factor);
             }
             else if (id == Widx::kYearStepValue && value >= Scenario::kMinYear && value <= 9999)
             {

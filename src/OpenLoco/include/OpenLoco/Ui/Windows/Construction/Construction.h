@@ -7,6 +7,7 @@
 #include "Ui/Widgets/PanelWidget.h"
 #include "Ui/Widgets/TabWidget.h"
 #include "Ui/Window.h"
+#include "ZoomLevel.hpp"
 #include <sfl/static_vector.hpp>
 
 namespace OpenLoco::World
@@ -300,6 +301,11 @@ namespace OpenLoco::Ui::Windows::Construction
         void nextSlope(Window& self);
         void buildAtCurrentPos(Window& self);
         void removeAtCurrentPos(Window& self);
+        bool refreshTouchPreview(const World::Pos3& pos);
+        bool buildTouchPreview(Window& self);
+        void rotateTouchPreview(Window& self, int direction);
+        void selectTouchRemovalTarget(int16_t x, int16_t y);
+        void clearTouchRemovalTarget();
         void selectPosition(Window& self);
         const WindowEventList& getEvents();
     }
@@ -333,6 +339,9 @@ namespace OpenLoco::Ui::Windows::Construction
     namespace Signal
     {
         void removeAtPreview();
+        void clearTouchSelection();
+        std::optional<StringId> selectedSignalName();
+        void drawTouchSelection(Gfx::DrawingContext& ctx, ZoomLevel zoom);
         enum widx
         {
             signal = 8,

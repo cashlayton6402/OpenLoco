@@ -2268,6 +2268,7 @@ namespace OpenLoco::StringIds
     constexpr StringId touch_copy_routes = 2549;
     constexpr StringId touch_paste_routes = 2550;
     constexpr StringId touch_clone_price = 2547;
+    constexpr StringId touch_selected_signal = 2551;
     constexpr StringId touch_close = 2544;
     constexpr StringId touch_filters = 2545;
     constexpr StringId touch_toggle_asset = 2546;

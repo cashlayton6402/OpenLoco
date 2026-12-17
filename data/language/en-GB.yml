@@ -2599,3 +2599,4 @@ strings:
   2548: "Hold the year (days and months still run)"
   2549: "Copy routes"
   2550: "Paste routes"
+  2551: "Selected signals: {STRINGID}"

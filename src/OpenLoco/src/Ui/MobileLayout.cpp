@@ -914,6 +914,8 @@ namespace OpenLoco::Ui::MobileLayout
                 if (!w.widgets[C::Construction::rotate_90].hidden)
                 {
                     place(w, WidgetId("rotate_90"), w.width - 72, w.height - 64 * (rows + 1), 60, 60);
+                    w.widgets[C::Construction::rotate_90].image = ImageIds::rotate_object;
+                    w.widgets[C::Construction::rotate_90].tooltip = StringIds::rotate_90;
                     extra(w, WidgetId("mobile_rotate_back"), w.width - 136, w.height - 64 * (rows + 1), 60, 60);
                     auto& back = w.widgets[find(w, WidgetId("mobile_rotate_back"))];
                     back.type = WidgetType::buttonWithImage;
@@ -1079,13 +1081,9 @@ namespace OpenLoco::Ui::MobileLayout
             }
             return true;
         }
-        if (w.type == WindowType::construction && w.currentTab == 0 && id == WidgetId("mobile_rotate_back"))
+        if (w.type == WindowType::construction && w.currentTab == 0 && (id == WidgetId("mobile_rotate_back") || id == WidgetId("rotate_90")))
         {
-            const auto rotate = find(w, WidgetId("rotate_90"));
-            for (int i = 0; i < 3; ++i)
-            {
-                w.callOnMouseUp(rotate, WidgetId("rotate_90"));
-            }
+            Windows::Construction::Construction::rotateTouchPreview(w, id == WidgetId("rotate_90") ? 1 : -1);
             return true;
         }
         if (w.type == WindowType::construction && w.currentTab == 0)

@@ -56,6 +56,46 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
     static World::TilePos2 _toolPosInitial;
 
     static std::optional<CopiedTrack> _copiedTrack;
+    static std::optional<std::array<uint16_t, 7>> _ghostChoices;
+    struct TouchRemovalTarget
+    {
+        World::Pos3 pos;
+        uint8_t rotation, piece, index, object;
+        bool road;
+    };
+    static std::optional<TouchRemovalTarget> _touchRemovalTarget;
+
+    void clearTouchRemovalTarget() { _touchRemovalTarget.reset(); }
+
+    void selectTouchRemovalTarget(int16_t x, int16_t y)
+    {
+        _touchRemovalTarget.reset();
+        removeConstructionGhosts();
+        const bool road = (getConstructionState().trackType & 0x80) != 0;
+        const auto filter = road ? ViewportInteraction::InteractionItemFlags::roadAndTram : ViewportInteraction::InteractionItemFlags::track;
+        const auto hit = ViewportInteraction::getMapCoordinatesFromPos(x, y, ~filter).first;
+        if ((road && hit.type != ViewportInteraction::InteractionItem::road) || (!road && hit.type != ViewportInteraction::InteractionItem::track))
+        {
+            return;
+        }
+        auto* entry = reinterpret_cast<World::TileElementEntry*>(hit.object);
+        if (road)
+        {
+            const auto* el = entry->as<RoadElement>();
+            if (el && !el->isGhost())
+            {
+                _touchRemovalTarget = TouchRemovalTarget{ World::Pos3(hit.pos, el->baseHeight()), el->rotation(), el->roadId(), el->sequenceIndex(), el->roadObjectId(), true };
+            }
+        }
+        else
+        {
+            const auto* el = entry->as<TrackElement>();
+            if (el && !el->isGhost())
+            {
+                _touchRemovalTarget = TouchRemovalTarget{ World::Pos3(hit.pos, el->baseHeight()), el->rotation(), el->trackId(), el->sequenceIndex(), el->trackObjectId(), false };
+            }
+        }
+    }
 
     namespace TrackPiece
     {
@@ -2505,14 +2545,16 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
         cState.x = mapPos.x;
         cState.y = mapPos.y;
         cState.constructionZ = mapPos.z;
+        const std::array<uint16_t, 7> choices{ cState.trackType, cState.lastSelectedTrackPiece, cState.lastSelectedTrackGradient, cState.constructionRotation, cState.lastSelectedBridge, cState.lastSelectedMods, cState.byte_113607E };
         if (Common::hasGhostVisibilityFlag(GhostVisibilityFlags::track))
         {
-            if (cState.ghostTrackPos == mapPos)
+            if (cState.ghostTrackPos == mapPos && _ghostChoices == choices)
             {
                 return;
             }
         }
         cState.ghostTrackPos = mapPos;
+        _ghostChoices = choices;
 
         auto args = getPlacementArgs(mapPos, cState.lastSelectedTrackPiece, cState.lastSelectedTrackGradient, cState.constructionRotation);
         if (!args)
@@ -2619,6 +2661,78 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
         }
         constructionGhostLoop({ constructPos.x, constructPos.y, constructHeight }, maxRetries, getPlacementArgs, placeGhost);
         World::mapInvalidateMapSelectionFreeFormTiles();
+    }
+
+    bool refreshTouchPreview(const World::Pos3& pos)
+    {
+        auto& state = getConstructionState();
+        removeConstructionGhosts();
+        mapInvalidateMapSelectionFreeFormTiles();
+        state.x = pos.x;
+        state.y = pos.y;
+        state.constructionZ = pos.z;
+        state.ghostTrackPos = pos;
+        setMapSelectionFlags(MapSelectionFlags::enableConstruct | MapSelectionFlags::enableConstructionArrow);
+        setConstructionArrow({ pos, state.constructionRotation });
+        const bool road = (state.trackType & 0x80) != 0;
+        const auto piece = road ? getRoadPieceId(state.lastSelectedTrackPiece, state.lastSelectedTrackGradient, state.constructionRotation)
+                                : getTrackPieceId(state.lastSelectedTrackPiece, state.lastSelectedTrackGradient, state.constructionRotation);
+        if (!piece)
+        {
+            state.trackCost = GameCommands::kFailure;
+            return false;
+        }
+        setMapSelectedTilesFromPiece(road ? TrackData::getRoadPiece(piece->id) : TrackData::getTrackPiece(piece->id), pos, piece->rotation);
+        if (road)
+        {
+            const auto args = getRoadPlacementArgs(pos, state.lastSelectedTrackPiece, state.lastSelectedTrackGradient, state.constructionRotation);
+            state.trackCost = placeRoadGhost(*args);
+        }
+        else
+        {
+            const auto args = getTrackPlacementArgs(pos, state.lastSelectedTrackPiece, state.lastSelectedTrackGradient, state.constructionRotation);
+            state.trackCost = placeTrackGhost(*args);
+        }
+        activateSelectedConstructionWidgets();
+        mapInvalidateMapSelectionFreeFormTiles();
+        return Common::hasGhostVisibilityFlag(GhostVisibilityFlags::track);
+    }
+
+    bool buildTouchPreview(Window& self)
+    {
+        if (!Common::hasGhostVisibilityFlag(GhostVisibilityFlags::track))
+        {
+            return false;
+        }
+        const auto pos = getConstructionState().ghostRemovalTrackPos;
+        const auto placementFlags = getConstructionState().byte_113607E;
+        // Commit the very same placement arguments as the visible ghost. Screen
+        // picking and height retries here can otherwise choose a neighbouring tile.
+        ToolManager::toolCancel();
+        auto& state = getConstructionState();
+        state.x = pos.x;
+        state.y = pos.y;
+        state.constructionZ = pos.z;
+        state.constructionHover = false;
+        state.byte_113607E = placementFlags;
+        _touchRemovalTarget.reset();
+        constructTrackOrRoad(self, widx::construct);
+        const bool success = state.trackCost != GameCommands::kFailure || state.roadCost != GameCommands::kFailure;
+        if (success)
+        {
+            state.byte_113607E = 1;
+        }
+        return success;
+    }
+
+    void rotateTouchPreview(Window& self, int direction)
+    {
+        auto& state = getConstructionState();
+        removeConstructionGhosts();
+        state.constructionRotation = (state.constructionRotation & ~3) | ((state.constructionRotation + direction) & 3);
+        state.trackCost = state.roadCost = GameCommands::kFailure;
+        activateSelectedConstructionWidgets();
+        self.invalidate();
     }
 
     // 0x0049DC8C
@@ -3389,12 +3503,13 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
 
     void tabReset(Window& self)
     {
+        _touchRemovalTarget.reset();
         auto& cState = getConstructionState();
         if (cState.constructionHover)
         {
             cState.constructionHover = false;
             cState.byte_113607E = 1;
-            self.callOnMouseUp(widx::rotate_90, self.widgets[widx::rotate_90].id);
+            onMouseUp(self, widx::rotate_90, Widx::kRotate90);
         }
     }
 
@@ -3472,7 +3587,43 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
 
     void removeAtCurrentPos(Window& self)
     {
-        if (self.currentTab == Common::widx::tab_construction - Common::widx::tab_construction)
+        if (self.currentTab != 0)
+        {
+            return;
+        }
+        if (Ui::isMobileUi() && ToolManager::isToolActive(self.type, self.number) && _touchRemovalTarget)
+        {
+            const auto target = *_touchRemovalTarget;
+            removeConstructionGhosts();
+            GameCommands::setErrorTitle(StringIds::error_cant_remove_this);
+            uint32_t result;
+            if (target.road)
+            {
+                GameCommands::RoadRemovalArgs args;
+                args.pos = target.pos;
+                args.rotation = target.rotation;
+                args.roadId = target.piece;
+                args.sequenceIndex = target.index;
+                args.objectId = target.object;
+                result = GameCommands::doCommand(args, GameCommands::Flags::apply);
+            }
+            else
+            {
+                GameCommands::TrackRemovalArgs args;
+                args.pos = target.pos;
+                args.rotation = target.rotation;
+                args.trackId = target.piece;
+                args.index = target.index;
+                args.trackObjectId = target.object;
+                result = GameCommands::doCommand(args, GameCommands::Flags::apply);
+            }
+            if (result != GameCommands::kFailure)
+            {
+                _touchRemovalTarget.reset();
+            }
+            return;
+        }
+        if (!ToolManager::isToolActive(self.type, self.number))
         {
             self.callOnMouseUp(widx::remove, self.widgets[widx::remove].id);
         }
@@ -3488,7 +3639,7 @@ namespace OpenLoco::Ui::Windows::Construction::Construction
         auto& cState = getConstructionState();
         if (!cState.constructionHover)
         {
-            self.callOnMouseUp(widx::rotate_90, self.widgets[widx::rotate_90].id);
+            onMouseUp(self, widx::rotate_90, Widx::kRotate90);
         }
     }
 }

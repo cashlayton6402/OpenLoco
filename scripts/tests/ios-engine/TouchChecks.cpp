@@ -21,10 +21,13 @@
 #include <OpenLoco/Input.h>
 #include <OpenLoco/Localisation/Formatting.h>
 #include <OpenLoco/Map/MapSelection.h>
+#include <OpenLoco/Map/RoadElement.h>
 #include <OpenLoco/Map/SignalElement.h>
 #include <OpenLoco/Map/StationElement.h>
 #include <OpenLoco/Map/SurfaceElement.h>
 #include <OpenLoco/Map/TileManager.h>
+#include <OpenLoco/Map/TrackElement.h>
+#include <OpenLoco/Objects/CurrencyObject.h>
 #include <OpenLoco/Objects/IndustryObject.h>
 #include <OpenLoco/Objects/ObjectIndex.h>
 #include <OpenLoco/Objects/ObjectManager.h>
@@ -46,6 +49,7 @@
 #include <OpenLoco/Vehicles/OrderManager.h>
 #include <OpenLoco/Vehicles/Orders.h>
 #include <OpenLoco/Vehicles/Vehicle.h>
+#include <OpenLoco/Vehicles/Vehicle2.h>
 #include <OpenLoco/Vehicles/VehicleHead.h>
 #include <OpenLoco/Vehicles/VehicleManager.h>
 #include <OpenLoco/Viewport.hpp>
@@ -82,6 +86,7 @@ namespace
             engine.tick();
         }
     }
+    int stationResizeCalls = 0;
     void screenshot(const fs::path& output)
     {
         const auto& image = Gfx::getDrawingEngine().getScreenRT();
@@ -559,7 +564,32 @@ namespace
                 const auto point = widgetPoint(WindowType::construction, WidgetId(id));
                 check(WindowManager::findAt(point.x, point.y)->type == WindowType::construction, "Rotation controls do not overlap the Build or Remove buttons");
             }
+            const auto anchor = Construction::getConstructionState().ghostRemovalTrackPos;
             const auto rotation = Construction::getConstructionState().constructionRotation;
+            for (const auto* id : { "rotate_90", "mobile_rotate_back" })
+            {
+                for (int turn = 0; turn < 4; ++turn)
+                {
+                    tap(engine, touch, WindowType::construction, WidgetId(id));
+                    const auto& state = Construction::getConstructionState();
+                    check(Construction::Common::hasGhostVisibilityFlag(Construction::GhostVisibilityFlags::track), "Each rotation revalidates the actual ghost");
+                    check(state.ghostRemovalTrackPos == anchor, "Rotation preserves the exact world tile and height");
+                    check(state.ghostRemovalTrackRotation == (state.constructionRotation & 3), "Track hologram rotates with the construction arrow");
+                    bool physicalGhost = false;
+                    for (const auto& entry : World::TileManager::get(World::Pos2{ anchor.x, anchor.y }))
+                    {
+                        if (const auto* track = entry.as<World::TrackElement>(); track && entry.isGhost())
+                        {
+                            physicalGhost |= track->rotation() == state.ghostRemovalTrackRotation;
+                        }
+                        if (const auto* track = entry.as<World::RoadElement>(); track && entry.isGhost())
+                        {
+                            physicalGhost |= track->rotation() == state.ghostRemovalTrackRotation;
+                        }
+                    }
+                    check(physicalGhost, "The rendered map element has the selected orientation");
+                }
+            }
             tap(engine, touch, WindowType::construction, WidgetId("rotate_90"));
             check(Construction::Common::hasGhostVisibilityFlag(Construction::GhostVisibilityFlags::track), "Initial track rotation retains its anchored hologram");
             const auto rightRotation = Construction::getConstructionState().constructionRotation;
@@ -572,9 +602,24 @@ namespace
             {
                 screenshot(evidence / (road ? "mobile-road-preview.png" : "mobile-track-preview.png"));
             }
-            placedBed = Construction::getConstructionState().ghostTrackPos + World::Pos3{ 16, 16, 0 };
+            const auto expected = Construction::getConstructionState().ghostRemovalTrackPos;
+            const auto expectedRotation = Construction::getConstructionState().ghostRemovalTrackRotation;
+            placedBed = expected + World::Pos3{ 16, 16, 0 };
             tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
             ticks(engine);
+            bool atPreview = false;
+            for (const auto& entry : World::TileManager::get(World::Pos2{ expected.x, expected.y }))
+            {
+                if (const auto* track = entry.as<World::TrackElement>(); track && !entry.isGhost())
+                {
+                    atPreview |= track->baseHeight() == expected.z && track->rotation() == expectedRotation;
+                }
+                if (const auto* track = entry.as<World::RoadElement>(); track && !entry.isGhost())
+                {
+                    atPreview |= track->baseHeight() == expected.z && track->rotation() == expectedRotation;
+                }
+            }
+            check(atPreview, "Build commits the exact visible tile, height and orientation");
         }
         check(transportCount() > before, "Confirm the preview to place actual track/road");
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < cash, "Confirmed placement pays actual construction cost");
@@ -651,7 +696,7 @@ namespace
                         }
                     }
                     check(fresh, "Fresh rail preview for signals");
-                    const auto signalBed = Construction::getConstructionState().ghostTrackPos + World::Pos3{ 16, 16, 0 };
+                    const auto signalBed = Construction::getConstructionState().ghostRemovalTrackPos + World::Pos3{ 16, 16, 0 };
                     tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
                     ticks(engine, 24);
                     const auto screen = WindowManager::getMainWindow()->viewports[0]->viewportToWindow(World::gameToScreen(signalBed, WindowManager::getCurrentRotation()));
@@ -715,6 +760,18 @@ namespace
                 }
                 if (!signal)
                 {
+                    auto* stationWindow = WindowManager::find(WindowType::construction);
+                    const auto* handlers = stationWindow->eventHandlers;
+                    auto observedHandlers = *handlers;
+                    observedHandlers.onResize = [](Window&) { ++stationResizeCalls; };
+                    stationResizeCalls = 0;
+                    stationWindow->eventHandlers = &observedHandlers;
+                    for (int draw = 0; draw < 8; ++draw)
+                    {
+                        stationWindow->callPrepareDraw();
+                    }
+                    stationWindow->eventHandlers = handlers;
+                    check(stationResizeCalls == 0, "Drawing a mobile station ghost never resizes and re-dirties the full viewport");
                     auto* main = WindowManager::getMainWindow();
                     const auto camera = main->viewportConfigurations[0];
                     const auto windowFlags = main->flags;
@@ -741,6 +798,15 @@ namespace
                         const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
                         std::cout << "TIMING " << (road ? "road" : "rail") << " station catchment=" << catchment << " full-render-ms=" << elapsed / 20 << '\n';
                     }
+                    double tickTime = 0;
+                    for (int frame = 0; frame < 20; ++frame)
+                    {
+                        SDL_Delay(32);
+                        const auto started = std::chrono::steady_clock::now();
+                        engine.tick();
+                        tickTime += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                    }
+                    std::cout << "TIMING " << (road ? "road" : "rail") << " station catchment full-update-ms=" << tickTime / 20 << '\n';
                     screenshot(evidence / (road ? "mobile-road-catchment-closeup.png" : "mobile-rail-catchment-closeup.png"));
                     *main->viewports[0] = viewport;
                     main->viewportConfigurations[0] = camera;
@@ -765,10 +831,30 @@ namespace
                     check(countSignals() > 0, "Built signal exists on the selected track");
                     queueTap(touch, chosen);
                     ticks(engine);
+                    check(Construction::Signal::selectedSignalName().has_value(), "Signal deletion identifies the existing signal model");
+                    screenshot(evidence / "mobile-signal-selected.png");
                     tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
                     check(transportCount() == railCount, "Signal removal preserves the rail track");
                     check(countSignals() == 0, "Minus removes the existing rail signals");
                     screenshot(evidence / "mobile-signal-removed.png");
+                    WindowManager::close(WindowType::construction);
+                    Construction::openWithFlags(object);
+                    ticks(engine);
+                    auto* main = WindowManager::getMainWindow();
+                    main->viewportZoomSet(ZoomLevel::full, false);
+                    main->viewportCentreOnTile(signalPos);
+                    main->flags &= ~WindowFlags::scrollingToLocation;
+                    main->viewportsUpdatePosition();
+                    const auto screen = main->viewports[0]->viewportToWindow(World::gameToScreen(signalPos + World::Pos3{ 16, 16, 0 }, WindowManager::getCurrentRotation()));
+                    for (int dy = -8; dy <= 8 && transportCount() == railCount; dy += 4)
+                    {
+                        queueTap(touch, { static_cast<float>(screen.x), static_cast<float>(screen.y + dy) });
+                        ticks(engine, 2);
+                        tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_remove"));
+                    }
+                    check(transportCount() == railCount - 1, "Reopened construction removes an existing track selected on the map");
+                    std::cout << "PASS selected signal identification/removal and existing track removal after reopening construction\n";
+                    screenshot(evidence / "mobile-old-track-removed.png");
                 }
 
                 if (!road && !signal)
@@ -1261,7 +1347,22 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         }
         auto consist = Vehicles::Vehicle(trainId);
         check(std::distance(consist.cars.begin(), consist.cars.end()) == 11, "One engine and ten cars share the same train");
+        auto* followMain = WindowManager::getMainWindow();
+        const auto focus = consist.veh2->id;
+        for (const auto point : { Ios::TouchPoint{ 700, 320 }, widgetPoint(WindowType::topToolbar, WidgetId("mobile_status")) })
+        {
+            const auto viewX = followMain->viewports[0]->viewX;
+            const auto viewY = followMain->viewports[0]->viewY;
+            followMain->viewportConfigurations[0].viewportTargetSprite = focus;
+            finger(touch, SDL_EVENT_FINGER_DOWN, point);
+            touch.process();
+            check(followMain->viewportConfigurations[0].viewportTargetSprite == EntityId::null, "Any touch immediately cancels vehicle follow, including toolbar touches");
+            check(followMain->viewportConfigurations[0].savedViewX == viewX && followMain->viewportConfigurations[0].savedViewY == viewY, "Canceling follow retains the current camera position");
+            touch.cancel();
+            touch.process();
+        }
         screenshot(user / "mobile-purchase-stays-open.png");
+        std::cout << "PASS immediate follow cancellation from map and toolbar contact without camera snap\n";
         check(CompanyManager::getPlayerCompany()->cash.asInt64() < engineCash, "Only explicit carriage purchases spend money");
         tap(engine, touch, WindowType::buildVehicle, WidgetId("mobile_shop_view"));
         check(!WindowManager::find(WindowType::buildVehicle) && WindowManager::find(WindowType::vehicle), "View vehicle navigates to full train details");
@@ -1298,6 +1399,17 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         ticks(engine);
         tap(engine, touch, WindowType::textInput, WidgetId("ok"));
         check(!WindowManager::find(WindowType::textInput), "Financial cheat commits typed amount");
+        auto* finances = WindowManager::find(WindowType::cheats);
+        finances->callPrepareDraw();
+        const auto cashWidget = std::find_if(finances->widgets.begin(), finances->widgets.end(), [](const auto& widget) { return widget.id == WidgetId("cash_step_value"); });
+        currency32_t cashAmount = 0;
+        std::memcpy(&cashAmount, cashWidget->textArgs.data(), sizeof(cashAmount));
+        const auto currencyMultiplier = 1 << ObjectManager::get<CurrencyObject>()->factor;
+        check(cashAmount * currencyMultiplier == 2500, "Typed financial amount displays exactly the entered currency value");
+        const auto cashBeforeCheat = CompanyManager::getPlayerCompany()->cash.asInt64();
+        tap(engine, touch, WindowType::cheats, WidgetId("cash_step_apply"));
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() == cashBeforeCheat + cashAmount, "Cash cheat adds exactly the displayed amount");
+        std::cout << "PASS typed cash amount preserves displayed currency and applies the exact value\n";
         tap(engine, touch, WindowType::cheats, WidgetId("hold_year"));
         check(isYearHeld(), "Hold-year checkbox works through touch");
         tap(engine, touch, WindowType::cheats, WidgetId("hold_year"));
@@ -1367,6 +1479,8 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         }
         check(inspectedStation, "Inspect an actually built station through its enlarged tabs");
         std::cout << "PASS Mobile settings, persisted profile, select/stats/Buy, track/road/station/signal previews and explicit Build\n";
+        // Compare UI input alone, excluding town/AI changes to the road network.
+        SceneManager::setPauseFlag(PauseFlags::player);
         Windows::Construction::openWithFlags(0);
         ticks(engine);
         queueTap(touch, { 500, 450 });
@@ -1383,7 +1497,10 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         ticks(engine);
         check(!Ui::isMobileUi() && WindowManager::find(WindowType::timePanel), "Settings restores Classic profile");
         check(!WindowManager::find(WindowType::company) && !WindowManager::find(WindowType::stationList), "Profile switch discards all adapted panel widgets");
-        check(!Input::hasFlag(Input::Flags::toolActive) && !Ui::hasTouchBuildPreview() && transportCount() == countBeforeProfile, "Profile switch cancels pending construction without building");
+        std::cout << "CHECK profile cleanup tool=" << Input::hasFlag(Input::Flags::toolActive) << " preview=" << Ui::hasTouchBuildPreview() << " transport-before=" << countBeforeProfile << " after=" << transportCount() << '\n';
+        check(!Input::hasFlag(Input::Flags::toolActive), "Profile switch cancels the construction tool");
+        check(!Ui::hasTouchBuildPreview(), "Profile switch discards the pending construction preview");
+        check(transportCount() == countBeforeProfile, "Profile switch never builds or removes track");
         tap(engine, touch, WindowType::options, WidgetId("close_button"));
         check(WindowManager::find(WindowType::topToolbar)->height == 28, "Classic toolbar geometry restored");
         screenshot(user / "classic-restored.png");

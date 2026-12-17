@@ -16,6 +16,7 @@
 #include "Ui/ViewportInteraction.h"
 #include "Ui/Window.h"
 #include "Ui/WindowManager.h"
+#include "Ui/Windows/Construction/Construction.h"
 #include "Vehicles/OrderManager.h"
 #include "Vehicles/Orders.h"
 #include "Vehicles/VehicleManager.h"
@@ -236,7 +237,6 @@ namespace OpenLoco::Ui
             sess.generate();
             sess.arrangeStructs();
             sess.drawStructs(columnDrawingCtx);
-            drawTouchCatchment(columnDrawingCtx, zoom);
             // Climate code used to draw here.
 
             if (!SceneManager::isTitleMode())
@@ -257,6 +257,15 @@ namespace OpenLoco::Ui
             sess.drawStringStructs(columnDrawingCtx);
             drawRoutingNumbers(columnDrawingCtx, zoom);
         };
+        const auto drawOverlays = [&] {
+            // Coverage is a screen overlay, not a terrain paint entry. Draw it
+            // once after all map columns have joined, independent of zoom or
+            // the number of dirty columns on a high-resolution iPad display.
+            Gfx::SoftwareDrawingContext overlay;
+            overlay.pushRenderTarget(zoomViewRt);
+            drawTouchCatchment(overlay, zoom);
+            Ui::Windows::Construction::Signal::drawTouchSelection(overlay, zoom);
+        };
 #if !OPENLOCO_PARALLEL_PAINTING
         if (Ui::isTouchInputEnabled() && columns.size() >= 16)
         {
@@ -264,6 +273,7 @@ namespace OpenLoco::Ui
             // small persistent pool rather than painting the full map on one core.
             static Core::ParallelFor workers(std::min<unsigned>(3, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 0));
             workers.run(columns.size(), [&](size_t i) { renderColumn(columns[i]); });
+            drawOverlays();
             return;
         }
 #endif
@@ -272,6 +282,7 @@ namespace OpenLoco::Ui
 #else
         std::for_each(columns.begin(), columns.end(), renderColumn);
 #endif
+        drawOverlays();
     }
 
     // 0x004CA444
