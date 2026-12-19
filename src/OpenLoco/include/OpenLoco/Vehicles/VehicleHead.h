@@ -80,7 +80,7 @@ namespace OpenLoco::Vehicles
         uint8_t restartStoppedCarsTimeout; //  timeout before auto starting trams/buses
 
     public:
-        bool isVehicleTypeCompatible(const uint16_t vehicleTypeId);
+        bool isVehicleTypeCompatible(const uint16_t vehicleTypeId, EntityId replacedComponent = EntityId::null);
         void tickBreakdown();
         void tickVehicle();
         bool tick();

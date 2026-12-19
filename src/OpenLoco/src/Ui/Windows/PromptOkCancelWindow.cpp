@@ -71,6 +71,7 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
         }
 
         window->setWidgets(_widgets);
+        window->mobilePage = descriptionId == StringIds::touch_replace_price ? 1 : 0;
         window->widgets[widx::caption].text = captionId;
         window->widgets[widx::okButton].text = okButtonStringId;
 
@@ -81,6 +82,10 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
         window->setColour(WindowColour::primary, AdvancedColour(Colour::mutedDarkRed).translucent());
         window->setColour(WindowColour::secondary, AdvancedColour(Colour::mutedDarkRed).translucent());
         window->flags |= Ui::WindowFlags::transparent;
+        if (Ui::isMobileUi())
+        {
+            window->flags |= Ui::WindowFlags::noBackground;
+        }
 
         _result = false;
         Input::state(Input::State::normal);
@@ -156,6 +161,10 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
     {
         auto tr = Gfx::TextRenderer(drawingCtx);
 
+        if (Ui::isMobileUi())
+        {
+            MobileTheme::panel(drawingCtx, 0, 0, self.width, self.height, self.widgets[widx::caption].text);
+        }
         self.draw(drawingCtx);
 
         FormatArguments args{};
@@ -164,7 +173,7 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
         auto origin = Ui::Point(self.width / 2, 41);
         if (Ui::isTouchInputEnabled())
         {
-            MobileTheme::wrappedText(drawingCtx, { 12, 48 }, self.width - 24, 60, StringIds::wcolour2_stringid, args);
+            MobileTheme::wrappedText(drawingCtx, { 12, 48 }, self.width - 24, self.height - 110, StringIds::wcolour2_stringid, args);
         }
         else
         {

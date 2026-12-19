@@ -184,7 +184,7 @@ namespace OpenLoco::Ui::MobileTheme
         text(ctx, point, width, id, args, colour, false);
     }
 
-    inline Point wrappedText(Gfx::DrawingContext& ctx, Point point, int width, int height, StringId id, FormatArgumentsView args = {})
+    inline Point wrappedText(Gfx::DrawingContext& ctx, Point point, int width, int height, StringId id, FormatArgumentsView args = {}, Colour colour = Colour::white)
     {
         char buffer[2048];
         StringManager::formatString(buffer, std::size(buffer), id, args);
@@ -194,7 +194,7 @@ namespace OpenLoco::Ui::MobileTheme
         for (int i = 0; i <= breaks && point.y + 24 <= bottom; ++i)
         {
             StringManager::locoStrcpy(StringManager::getBufferString(StringIds::buffer_2039), line);
-            text(ctx, point, width, StringIds::buffer_2039);
+            text(ctx, point, width, StringIds::buffer_2039, {}, colour);
             line += StringManager::locoStrlen(line) + 1;
             point.y += 26;
         }
@@ -263,7 +263,7 @@ namespace OpenLoco::Ui::MobileTheme
 
     // Reuse loaded game artwork at touch-control size. Nothing is extracted
     // from the reference screenshots or written into the app's asset bundle.
-    inline void sprite(Gfx::DrawingContext& ctx, Point centre, uint32_t image, int maxWidth = 54, int maxHeight = 54, bool remapButtonFace = false)
+    inline void sprite(Gfx::DrawingContext& ctx, Point centre, uint32_t image, int maxWidth = 54, int maxHeight = 54, bool remapButtonFace = false, bool mirrored = false)
     {
         const auto destination = ctx.currentRenderTarget();
         if (!destination.getUiRect().intersects(Ui::Rect(centre.x - maxWidth / 2 - 1, centre.y - maxHeight / 2 - 1, maxWidth + 2, maxHeight + 2)))
@@ -321,6 +321,10 @@ namespace OpenLoco::Ui::MobileTheme
             for (int x = beginX; x < endX; ++x)
             {
                 columns[x - beginX] = minX + ((x - left + 1) * contentWidth - 1) / outWidth;
+                if (mirrored)
+                {
+                    columns[x - beginX] = maxX - (columns[x - beginX] - minX);
+                }
             }
             for (int y = beginY; y < endY; ++y)
             {

@@ -798,6 +798,11 @@ namespace OpenLoco::Ui::Windows::Construction::Station
         {
             placementArgs.rotation = directionOfIndustry;
         }
+        else if (Ui::isMobileUi() && std::all_of(_nearbyWaterCount.begin(), _nearbyWaterCount.end(), [](uint8_t count) { return count >= 2; }))
+        {
+            // Open water has no shoreline or water industry to constrain it.
+            placementArgs.rotation = cState.constructionRotation & 3;
+        }
         else
         {
             auto res = std::find_if(std::begin(_nearbyWaterCount), std::end(_nearbyWaterCount), [](uint8_t value) { return value >= 2; });

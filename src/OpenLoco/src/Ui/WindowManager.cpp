@@ -1000,6 +1000,16 @@ namespace OpenLoco::Ui::WindowManager
             Input::resetFocus();
         }
 
+        if (Ui::isMobileUi() && ToolManager::isToolActive(type, number))
+        {
+            ToolManager::toolCancel();
+            window = find(type, number);
+            if (window == nullptr)
+            {
+                return;
+            }
+        }
+
         window->callClose();
 
         // Lookup the actual window again as it may have been changed.

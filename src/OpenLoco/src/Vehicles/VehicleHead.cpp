@@ -796,7 +796,7 @@ namespace OpenLoco::Vehicles
     // 0x004B8FA2
     // esi : self
     // ax  : vehicleTypeId
-    bool VehicleHead::isVehicleTypeCompatible(const uint16_t vehicleTypeId) // TODO: const
+    bool VehicleHead::isVehicleTypeCompatible(const uint16_t vehicleTypeId, EntityId replacedComponent) // TODO: const
     {
         auto newObject = ObjectManager::get<VehicleObject>(vehicleTypeId);
         if (newObject->mode == TransportMode::air || newObject->mode == TransportMode::water)
@@ -829,10 +829,16 @@ namespace OpenLoco::Vehicles
             return false;
         }
 
+        uint32_t replacedLength = 0;
         {
             Vehicle train(head);
             for (const auto& car : train.cars)
             {
+                if (car.front->id == replacedComponent)
+                {
+                    replacedLength = car.body->getObject()->getLength();
+                    continue;
+                }
                 // The objectId is the same for all vehicle components and car components of a car
                 if (!canVehiclesCouple(vehicleTypeId, car.front->objectId))
                 {
@@ -850,7 +856,7 @@ namespace OpenLoco::Vehicles
             return true;
         }
 
-        auto curTotalLength = getVehicleTotalLength();
+        auto curTotalLength = getVehicleTotalLength() - replacedLength;
         auto additionalNewLength = ObjectManager::get<VehicleObject>(vehicleTypeId)->getLength();
         if (curTotalLength + additionalNewLength > kMaxRoadVehicleLength)
         {

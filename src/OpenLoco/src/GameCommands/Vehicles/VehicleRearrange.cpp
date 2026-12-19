@@ -65,7 +65,8 @@ namespace OpenLoco::GameCommands
                 return kFailure;
             }
 
-            if (!destHead->isVehicleTypeCompatible(sourceBogie->objectId))
+            // Moving a car within its own vehicle adds no length or couplings.
+            if (sourceHead != destHead && !destHead->isVehicleTypeCompatible(sourceBogie->objectId))
             {
                 return kFailure;
             }

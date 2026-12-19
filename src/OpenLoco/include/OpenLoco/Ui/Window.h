@@ -205,6 +205,7 @@ namespace OpenLoco::Ui
         uint16_t var_83C; // unused
         uint16_t rowHeight;
         uint8_t mobilePage = 0;
+        EntityId selectedVehicleComponent = EntityId::null;
         int16_t rowHover = -1;
         union
         {

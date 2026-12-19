@@ -2134,6 +2134,18 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                 MobileTheme::diamond(ctx, { widget.midX(), widget.midY() }, 13, Terraform::mobileCorner() == corner ? Colour::white : Colour::yellow);
                 continue;
             }
+            if (index == widx::mobile_build)
+            {
+                if (const auto* tool = ToolManager::toolGetActiveWindow(); tool && tool->type == WindowType::vehicle && tool->currentTab != 4)
+                {
+                    if (const auto* head = EntityManager::get<Vehicles::VehicleHead>(EntityId(tool->number)))
+                    {
+                        constexpr uint32_t icons[] = { InterfaceSkin::ImageIds::vehicle_train_frame_0, InterfaceSkin::ImageIds::vehicle_buses_frame_0, InterfaceSkin::ImageIds::vehicle_trucks_frame_0, InterfaceSkin::ImageIds::vehicle_trams_frame_0, InterfaceSkin::ImageIds::vehicle_aircraft_frame_0, InterfaceSkin::ImageIds::vehicle_ships_frame_0 };
+                        MobileTheme::sprite(ctx, { widget.midX(), widget.midY() }, skin->img + icons[enumValue(head->vehicleType)], 48, 48);
+                        continue;
+                    }
+                }
+            }
             if (index == widx::mobile_raise || index == widx::mobile_lower)
             {
                 MobileTheme::verticalArrow(ctx, { widget.midX(), widget.midY() }, index == widx::mobile_raise, Colour::yellow);
@@ -2479,10 +2491,10 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
                 widget.hidden = true;
             }
             place(widx::mobile_profile, 0, 0, 60, 60);
-            place(widx::mobile_status, 60, 0, self.width - 464, 44);
-            place(widx::mobile_balance, self.width - 404, 0, 180, 44);
-            place(widx::mobile_pause, self.width - 224, 0, 44, 44);
-            place(widx::mobile_date, self.width - 180, 0, 132, 44);
+            place(widx::mobile_status, 60, 0, self.width - 528, 44);
+            place(widx::mobile_balance, self.width - 468, 0, 180, 44);
+            place(widx::mobile_pause, self.width - 288, 0, 44, 44);
+            place(widx::mobile_date, self.width - 244, 0, 196, 44);
             place(widx::mobile_speed, self.width - 48, 0, 48, 44);
             place(widx::mobile_map, self.width - 112, 52, 64, 64);
             place(widx::mobile_rotate_left, self.width - 160, 62, 44, 44);

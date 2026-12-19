@@ -395,7 +395,7 @@ namespace OpenLoco::Ui::ViewportInteraction
             // clang-format off
             interactionsToInclude = ~(InteractionItemFlags::entity | InteractionItemFlags::track | InteractionItemFlags::roadAndTram
                 | InteractionItemFlags::headquarterBuilding | InteractionItemFlags::station | InteractionItemFlags::townLabel
-                | InteractionItemFlags::stationLabel | InteractionItemFlags::industry);
+                | InteractionItemFlags::stationLabel | InteractionItemFlags::industry | InteractionItemFlags::building);
             // clang-format on
             res = getMapCoordinatesFromPos(tempX, tempY, interactionsToInclude);
             interaction = res.first;
@@ -427,6 +427,16 @@ namespace OpenLoco::Ui::ViewportInteraction
             case InteractionItem::industry:
                 success = getIndustryArguments(interaction);
                 break;
+            case InteractionItem::building:
+            {
+                const auto* building = static_cast<World::TileElementEntry*>(interaction.object)->as<BuildingElement>();
+                if (building && !building->isGhost())
+                {
+                    FormatArguments::mapToolTip(StringIds::black_stringid, building->getObject()->name);
+                    success = true;
+                }
+                break;
+            }
             case InteractionItem::headquarterBuilding:
                 success = getHeadquarterArguments(interaction);
                 break;

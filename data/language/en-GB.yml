@@ -2600,3 +2600,13 @@ strings:
   2549: "Copy routes"
   2550: "Paste routes"
   2551: "Selected signals: {STRINGID}"
+
+  2552: "Company rating: {INT16 RAW}/1000"
+  2553: "Your company has no rating here yet."
+  2554: "Town: {STRINGID}"
+  2555: "{STRINGID}: {UINT16 RAW}/8"
+  2556: "Under construction — cargo service is not active yet."
+  2557: "Replace"
+  2558: "New unit: {CURRENCY32}{NEWLINE}Old unit credit: {CURRENCY32}{NEWLINE}Net cost: {CURRENCY32}{NEWLINE}{NEWLINE}Your route is retained. Modifying vehicles can clear carried cargo."
+  2559: "Pick up the vehicle before replacing it."
+  2560: "None"

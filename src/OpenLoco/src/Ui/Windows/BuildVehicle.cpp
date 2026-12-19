@@ -43,6 +43,7 @@
 #include "Vehicles/Vehicle.h"
 #include "Vehicles/VehicleDraw.h"
 #include "Vehicles/VehicleHead.h"
+#include "Vehicles/VehicleReplacement.h"
 #include "World/CompanyManager.h"
 #include <OpenLoco/Core/EnumFlags.hpp>
 #include <OpenLoco/Core/Numerics.hpp>
@@ -342,6 +343,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     static uint16_t _availableVehicles[ObjectManager::getMaxObjects(ObjectType::vehicle)]; // 0x0113626A
 
     static int32_t _buildTargetVehicle; // 0x011364E8; -1 for no target VehicleHead
+    static std::optional<std::pair<EntityId, EntityId>> _replacement;
 
     static constexpr std::array<uint16_t, 6> kScrollRowHeight = { { 22, 22, 22, 22, 42, 30 } };
 
@@ -510,11 +512,13 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
 
     Window* openByVehicleId(EntityId vehicleId)
     {
+        _replacement.reset();
         return open(enumValue(vehicleId), false);
     }
 
     Window* openByType(VehicleType vehicleType)
     {
+        _replacement.reset();
         if (Ui::isMobileUi() && enumValue(vehicleType) >= 4)
         {
             const auto available = CompanyManager::getPlayerCompany()->availableVehicles;
@@ -531,6 +535,23 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             }
         }
         return open(enumValue(vehicleType), true);
+    }
+
+    Window* openReplacement(EntityId vehicleId, EntityId componentId)
+    {
+        const auto* head = EntityManager::get<Vehicles::VehicleHead>(vehicleId);
+        if (!head || head->owner != CompanyManager::getControllingId())
+        {
+            return nullptr;
+        }
+        auto* window = componentId == EntityId::null ? openByType(head->vehicleType) : openByVehicleId(vehicleId);
+        if (window)
+        {
+            _replacement = std::pair{ vehicleId, componentId };
+            window->mobileLinkedVehicle = enumValue(vehicleId);
+            sub_4B92A5(*window);
+        }
+        return window;
     }
 
     Window* openByVehicleObjectId(uint16_t vehicleObjectId)
@@ -627,7 +648,8 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             if (vehicle && vehicle->isVehicleHead())
             {
                 auto* const head = vehicle->asVehicleHead();
-                if (!head->isVehicleTypeCompatible(vehicleObjIndex))
+                const auto replaced = _replacement && _replacement->first == head->id ? _replacement->second : EntityId::null;
+                if (!head->isVehicleTypeCompatible(vehicleObjIndex, replaced))
                 {
                     continue;
                 }
@@ -871,6 +893,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     {
         if (Ui::isMobileUi() && id == WidgetId("mobile_shop_new"))
         {
+            _replacement.reset();
             const auto number = window.number;
             _buildTargetVehicle = -1;
             WindowManager::close(WindowType::vehicle);
@@ -934,6 +957,10 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 }
 
                 auto newTab = widgetIndex - widx::tab_build_new_trains;
+                if (_replacement && newTab != window.currentTab)
+                {
+                    _replacement.reset();
+                }
                 window.currentTab = newTab;
                 window.rowHeight = kScrollRowHeight[newTab];
                 window.frameNo = 0;
@@ -1332,6 +1359,32 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
 
     static void purchaseVehicle(Window& window, int16_t item)
     {
+        if (_replacement)
+        {
+            const Vehicles::ReplacementRequest request{ _replacement->first, _replacement->second, static_cast<uint16_t>(item) };
+            const auto quote = Vehicles::quoteReplacement(request);
+            if (!quote)
+            {
+                Error::open(StringIds::touch_replace_vehicle, GameCommands::getErrorText());
+                return;
+            }
+            FormatArguments cost{};
+            cost.push(quote->purchase);
+            cost.push(quote->credit);
+            cost.push(quote->net);
+            if (!PromptOkCancel::open(StringIds::touch_replace_vehicle, StringIds::touch_replace_price, cost, StringIds::touch_replace_vehicle))
+            {
+                return;
+            }
+            const auto result = Vehicles::replaceVehicle(request);
+            if (result != EntityId::null)
+            {
+                _replacement.reset();
+                WindowManager::close(WindowType::buildVehicle);
+                Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(result));
+            }
+            return;
+        }
         auto pan = window.width / 2 + window.x;
         Audio::playSound(Audio::SoundId::clickDown, Audio::ChannelId::ui, pan);
         auto vehicleObj = ObjectManager::get<VehicleObject>(item);
@@ -2318,7 +2371,10 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
         return true;
     }
 
+    static void onClose([[maybe_unused]] Window& window) { _replacement.reset(); }
+
     static constexpr WindowEventList kEvents = {
+        .onClose = onClose,
         .onMouseUp = onMouseUp,
         .onResize = onResize,
         .onMouseDown = onMouseDown,

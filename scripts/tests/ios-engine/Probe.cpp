@@ -47,6 +47,7 @@ void runMainMenuInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wi
 
 void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 void runRemovalTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
+void runDec18TouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 
 void runCloneTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, OpenLoco::EntityId trainId, const fs::path& user);
 void runObjectTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
@@ -281,6 +282,15 @@ int main(int argc, char** argv)
         {
             runTouchChecks(engine, window, fs::u8path(argv[1]));
             runRemovalTouchChecks(engine, window, fs::u8path(argv[1]) / "removal");
+        }
+        if (argc == 4 && std::string_view(argv[3]) == "dec18")
+        {
+            runDec18TouchChecks(engine, window, fs::u8path(argv[1]));
+            std::cout << "PASS COMPLETE December touch probe\n";
+            engine.stop();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 0;
         }
         OpenLoco::GameCommands::setUpdatingCompanyId(OpenLoco::CompanyManager::getControllingId());
         auto purchased = OpenLoco::EntityId::null;

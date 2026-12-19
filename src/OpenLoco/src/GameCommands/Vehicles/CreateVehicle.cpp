@@ -29,6 +29,7 @@
 #include "Vehicles/VehicleTail.h"
 #include "World/CompanyManager.h"
 #include "World/Station.h"
+#include <algorithm>
 #include <numeric>
 #include <optional>
 #include <utility>
@@ -678,7 +679,7 @@ namespace OpenLoco::GameCommands
     }
 
     // 0x004AE5FF
-    static uint32_t addCarToVehicle(const Flags flags, const uint16_t vehicleTypeId, const EntityId headId)
+    static uint32_t addCarToVehicle(const Flags flags, const uint16_t vehicleTypeId, const EntityId headId, const EntityId replacedComponent)
     {
         Vehicle train(headId);
         setPosition(train.veh2->position);
@@ -693,7 +694,12 @@ namespace OpenLoco::GameCommands
             return kFailure;
         }
 
-        if (!train.head->isVehicleTypeCompatible(vehicleTypeId))
+        if (replacedComponent != EntityId::null && std::none_of(train.cars.begin(), train.cars.end(), [&](const auto& car) { return car.front->id == replacedComponent; }))
+        {
+            setErrorText(StringIds::incompatible_vehicle);
+            return kFailure;
+        }
+        if (!train.head->isVehicleTypeCompatible(vehicleTypeId, replacedComponent))
         {
             return kFailure;
         }
@@ -743,7 +749,7 @@ namespace OpenLoco::GameCommands
     }
 
     // 0x004AE5E4
-    static uint32_t createVehicle(const Flags flags, const uint16_t vehicleTypeId, const EntityId headId)
+    static uint32_t createVehicle(const Flags flags, const uint16_t vehicleTypeId, const EntityId headId, const EntityId replacedComponent)
     {
         setExpenditureType(ExpenditureType::VehiclePurchases);
 
@@ -762,12 +768,13 @@ namespace OpenLoco::GameCommands
         }
         else
         {
-            return addCarToVehicle(flags, vehicleTypeId, headId);
+            return addCarToVehicle(flags, vehicleTypeId, headId, replacedComponent);
         }
     }
 
     void createVehicle(registers& regs, const Flags flags)
     {
-        regs.ebx = createVehicle(flags, regs.dx, EntityId(regs.di));
+        const VehicleCreateArgs args(regs);
+        regs.ebx = createVehicle(flags, args.vehicleType, args.vehicleId, args.replacedComponent);
     }
 }

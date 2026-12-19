@@ -1287,9 +1287,22 @@ namespace OpenLoco::Ui::Windows::Vehicle
                     GameCommands::setErrorTitle(StringIds::cant_sell_string_id);
 
                     GameCommands::VehicleSellArgs gcArgs{};
-                    gcArgs.car = head->id;
-
+                    gcArgs.car = Ui::isMobileUi() && self.selectedVehicleComponent != EntityId::null ? self.selectedVehicleComponent : head->id;
+                    if (gcArgs.car != head->id)
+                    {
+                        const auto* part = EntityManager::get<Vehicles::VehicleBase>(gcArgs.car);
+                        if (!part || part->head != head->id)
+                        {
+                            self.selectedVehicleComponent = EntityId::null;
+                            break;
+                        }
+                    }
+                    const auto number = self.number;
                     GameCommands::doCommand(gcArgs, GameCommands::Flags::apply);
+                    if (auto* window = WindowManager::find(WindowType::vehicle, number))
+                    {
+                        window->selectedVehicleComponent = EntityId::null;
+                    }
                     break;
                 }
             }
@@ -1518,6 +1531,14 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 return;
             }
 
+            if (Ui::isMobileUi() && !isPaintToolActive(self))
+            {
+                self.selectedVehicleComponent = head->mode == TransportMode::rail || head->mode == TransportMode::road ? car->front->id : EntityId::null;
+                self.rowHover = enumValue(car->front->id);
+                self.invalidate();
+                return;
+            }
+
             OpenLoco::Vehicles::Vehicle train{ *head };
             for (auto c : train.cars)
             {
@@ -1537,6 +1558,11 @@ namespace OpenLoco::Ui::Windows::Vehicle
         // 0x004B399E
         static void scrollMouseOver(Window& self, [[maybe_unused]] const int16_t x, const int16_t y, [[maybe_unused]] const uint8_t scrollIndex)
         {
+            if (Ui::isMobileUi() && self.selectedVehicleComponent != EntityId::null)
+            {
+                self.rowHover = enumValue(self.selectedVehicleComponent);
+                return;
+            }
             Ui::ToolTip::setTooltipTimeout(2000);
             self.flags &= ~WindowFlags::notScrollView;
             auto car = Common::getCarFromScrollView(self, y);
@@ -2391,8 +2417,14 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 FormatArguments args = {};
                 args.push<StringId>(StringIds::buffer_1250);
 
-                auto point = Point(3, self.height - 25);
-                tr.drawStringLeftClipped(point, self.width - 15, Colour::black, StringIds::total_stringid, args);
+                if (Ui::isMobileUi())
+                {
+                    Ui::MobileTheme::wrappedText(drawingCtx, { 74, self.height - 108 }, self.width - 88, 52, StringIds::total_stringid, args);
+                }
+                else
+                {
+                    tr.drawStringLeftClipped({ 3, self.height - 25 }, self.width - 15, Colour::black, StringIds::total_stringid, args);
+                }
             }
 
             // draw cargo capacity
@@ -2403,8 +2435,14 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 FormatArguments args = {};
                 args.push<StringId>(StringIds::buffer_1250);
 
-                auto point = Point(3, self.height - 13);
-                tr.drawStringLeftClipped(point, self.width - 15, Colour::black, StringIds::vehicle_capacity_stringid, args);
+                if (Ui::isMobileUi())
+                {
+                    Ui::MobileTheme::wrappedText(drawingCtx, { 74, self.height - 56 }, self.width - 88, 52, StringIds::vehicle_capacity_stringid, args);
+                }
+                else
+                {
+                    tr.drawStringLeftClipped({ 3, self.height - 13 }, self.width - 15, Colour::black, StringIds::vehicle_capacity_stringid, args);
+                }
             }
         }
 
@@ -3661,8 +3699,37 @@ namespace OpenLoco::Ui::Windows::Vehicle
         static void toolCancel(Window& self, [[maybe_unused]] const WidgetIndex_t widgetIdx, [[maybe_unused]] const WidgetId id)
         {
             self.invalidate();
-            World::resetMapSelectionFlag(World::MapSelectionFlags::unk_04);
+            World::mapInvalidateSelectionRect();
+            World::resetMapSelectionFlag(World::MapSelectionFlags::unk_04 | World::MapSelectionFlags::enable);
             Gfx::invalidateScreen();
+        }
+
+        static void onToolUpdate(Window& self, [[maybe_unused]] WidgetIndex_t index, [[maybe_unused]] WidgetId id, int16_t x, int16_t y)
+        {
+            if (!Ui::isMobileUi())
+            {
+                return;
+            }
+            World::mapInvalidateSelectionRect();
+            World::resetMapSelectionFlag(World::MapSelectionFlags::enable);
+            const auto hit = getRouteInteractionFromCursor(self, x, y);
+            if (hit.type == ViewportInteraction::InteractionItem::noInteraction)
+            {
+                return;
+            }
+            auto pos = hit.pos;
+            if (hit.type == ViewportInteraction::InteractionItem::stationLabel)
+            {
+                const auto* station = StationManager::get(StationId(hit.value));
+                if (!station)
+                {
+                    return;
+                }
+                pos = { station->x, station->y };
+            }
+            World::setMapSelectionTiles(pos, World::MapSelectionType::full, 1);
+            World::setMapSelectionFlags(World::MapSelectionFlags::enable);
+            World::mapInvalidateSelectionRect();
         }
 
         static void onToolDown(Window& self, [[maybe_unused]] const WidgetIndex_t widgetIndex, [[maybe_unused]] const WidgetId id, const int16_t x, const int16_t y)
@@ -4248,6 +4315,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
             .onTick = onTick,
             .onHandleInputBegin = listWindowOnHandleInputBegin,
             .onHandleInputEnd = listWindowOnHandleInputEnd,
+            .onToolUpdate = onToolUpdate,
             .onToolDown = onToolDown,
             .onToolAbort = toolCancel,
             .toolCursor = toolCursor,

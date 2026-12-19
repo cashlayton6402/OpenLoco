@@ -5,7 +5,114 @@
 #include <dispatch/dispatch.h>
 #include <memory>
 
-@interface OpenLocoModImporter ()
+@interface OpenLocoInstalledMods : UITableViewController
+@property (nonatomic, copy) void (^finished)(void);
+@property (nonatomic, strong) UILabel* status;
+@end
+
+@implementation OpenLocoInstalledMods {
+    std::vector<OpenLoco::Ios::Mods::InstalledPack> _packs;
+}
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.title = @"Imported mods";
+    self.tableView.rowHeight = 72;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
+    [self reloadPacks];
+}
+- (void)done
+{
+    if (!self.view.userInteractionEnabled)
+    {
+        return;
+    }
+    [self dismissViewControllerAnimated:YES completion:self.finished];
+}
+- (void)reloadPacks
+{
+    try
+    {
+        _packs = OpenLoco::Ios::Mods::installed(OpenLoco::Platform::getUserDirectory());
+        [self.tableView reloadData];
+    }
+    catch (const std::exception& e)
+    {
+        self.status.text = [NSString stringWithUTF8String:e.what()];
+        [self done];
+    }
+}
+- (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section
+{
+    (void)tableView;
+    (void)section;
+    return _packs.size();
+}
+- (NSString*)tableView:(UITableView*)tableView titleForFooterInSection:(NSInteger)section
+{
+    (void)tableView;
+    (void)section;
+    return _packs.empty() ? @"No imported mods. Use Import mods to add a pack." : @"Select a pack to view its contents and uninstall it. Saved games that use a removed asset will need that pack reimported.";
+}
+- (UITableViewCell*)tableView:(UITableView*)tableView cellForRowAtIndexPath:(NSIndexPath*)indexPath
+{
+    UITableViewCell* cell = [tableView dequeueReusableCellWithIdentifier:@"mod"];
+    if (!cell)
+    {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"mod"];
+    }
+    const auto& pack = _packs.at(indexPath.row);
+    cell.textLabel.text = [NSString stringWithUTF8String:pack.name.c_str()];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu objects · %lu scenarios · %.1f MB", (unsigned long)pack.files.objects, (unsigned long)pack.files.scenarios, pack.bytes / 1000000.0];
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+- (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath
+{
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    const auto pack = _packs.at(indexPath.row);
+    NSMutableString* details = [NSMutableString stringWithString:@"Contents:\n"];
+    for (const auto& item : pack.contents)
+    {
+        [details appendFormat:@"%@\n", [NSString stringWithUTF8String:item.c_str()]];
+    }
+    [details appendString:@"\nUninstalling removes this imported pack. Your saved games and original game files are kept. Saves using these assets will need the pack reimported."];
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:[NSString stringWithUTF8String:pack.name.c_str()] message:details preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Uninstall pack"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction* action) {
+                                                (void)action;
+                                                self.view.userInteractionEnabled = NO;
+                                                self.modalInPresentation = YES;
+                                                self.navigationController.modalInPresentation = YES;
+                                                self.navigationItem.rightBarButtonItem.enabled = NO;
+                                                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                                                    NSString* message;
+                                                    try
+                                                    {
+                                                        OpenLoco::Ios::Mods::uninstall(OpenLoco::Platform::getUserDirectory(), pack.id);
+                                                        message = @"Mod pack uninstalled. Tap Play game to reload the object and scenario lists.";
+                                                    }
+                                                    catch (const std::exception& e)
+                                                    {
+                                                        message = [NSString stringWithUTF8String:e.what()];
+                                                    }
+                                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                                        self.status.text = message;
+                                                        self.view.userInteractionEnabled = YES;
+                                                        self.modalInPresentation = NO;
+                                                        self.navigationController.modalInPresentation = NO;
+                                                        self.navigationItem.rightBarButtonItem.enabled = YES;
+                                                        [self reloadPacks];
+                                                    });
+                                                });
+                                            }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+@end
+
+@interface OpenLocoModImporter () <UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, weak) UIViewController* host;
 @property (nonatomic, strong) UILabel* status;
 @property (nonatomic, readwrite) BOOL busy;
@@ -34,6 +141,33 @@
     picker.allowsMultipleSelection = NO;
     self.busy = YES;
     [self.host presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)manageInstalled
+{
+    if (self.busy || self.host.presentedViewController != nil)
+    {
+        return;
+    }
+    self.busy = YES;
+    OpenLocoInstalledMods* list = [[OpenLocoInstalledMods alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    list.status = self.status;
+    __weak OpenLocoModImporter* weakSelf = self;
+    list.finished = ^{
+        weakSelf.busy = NO;
+    };
+    UINavigationController* navigation = [[UINavigationController alloc] initWithRootViewController:list];
+    navigation.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self.host presentViewController:navigation
+                            animated:YES
+                          completion:^{
+                              navigation.presentationController.delegate = self;
+                          }];
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController*)presentationController
+{
+    (void)presentationController;
+    self.busy = NO;
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller

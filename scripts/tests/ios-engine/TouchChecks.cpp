@@ -11,8 +11,10 @@
 #include <OpenLoco/GameCommands/Track/CreateTrack.h>
 #include <OpenLoco/GameCommands/Track/CreateTrainStation.h>
 #include <OpenLoco/GameCommands/Vehicles/CloneVehicle.h>
+#include <OpenLoco/GameCommands/Vehicles/CreateVehicle.h>
 #include <OpenLoco/GameCommands/Vehicles/VehicleOrderDelete.h>
 #include <OpenLoco/GameCommands/Vehicles/VehicleOrderInsert.h>
+#include <OpenLoco/GameCommands/Vehicles/VehiclePlace.h>
 #include <OpenLoco/GameCommands/Vehicles/VehicleSell.h>
 #include <OpenLoco/GameState.h>
 #include <OpenLoco/GameStateFlags.h>
@@ -24,11 +26,13 @@
 #include <OpenLoco/Gui.h>
 #include <OpenLoco/Input.h>
 #include <OpenLoco/Localisation/Formatting.h>
+#include <OpenLoco/Map/BuildingElement.h>
 #include <OpenLoco/Map/MapSelection.h>
 #include <OpenLoco/Map/RoadElement.h>
 #include <OpenLoco/Map/SignalElement.h>
 #include <OpenLoco/Map/StationElement.h>
 #include <OpenLoco/Map/SurfaceElement.h>
+#include <OpenLoco/Map/TileLoop.hpp>
 #include <OpenLoco/Map/TileManager.h>
 #include <OpenLoco/Map/Track/TrackData.h>
 #include <OpenLoco/Map/TrackElement.h>
@@ -55,8 +59,10 @@
 #include <OpenLoco/Vehicles/Orders.h>
 #include <OpenLoco/Vehicles/Vehicle.h>
 #include <OpenLoco/Vehicles/Vehicle2.h>
+#include <OpenLoco/Vehicles/VehicleBogie.h>
 #include <OpenLoco/Vehicles/VehicleHead.h>
 #include <OpenLoco/Vehicles/VehicleManager.h>
+#include <OpenLoco/Vehicles/VehicleReplacement.h>
 #include <OpenLoco/Viewport.hpp>
 #include <OpenLoco/World/Company.h>
 #include <OpenLoco/World/CompanyManager.h>
@@ -1687,7 +1693,7 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         {
             Windows::Industry::open(industry.id());
             ticks(engine);
-            check(WindowManager::find(WindowType::industry)->touchRenderScale > 1.5f, "Industry information is enlarged");
+            check(WindowManager::find(WindowType::industry)->touchRenderScale == 1.0f && WindowManager::find(WindowType::industry)->width >= 600, "Industry information uses a reflowed Mobile panel");
             screenshot(user / "industry-enlarged.png");
             WindowManager::closeAllFloatingWindows();
             break;
@@ -1729,7 +1735,7 @@ void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, co
         {
             Windows::Station::open(station.id());
             ticks(engine);
-            check(WindowManager::find(WindowType::station)->touchRenderScale > 1.5f, "Station information is enlarged");
+            check(WindowManager::find(WindowType::station)->touchRenderScale == 1.0f && WindowManager::find(WindowType::station)->width >= 600, "Station information uses a reflowed Mobile panel");
             screenshot(user / "station-enlarged.png");
             for (const auto* tab : { "tab_cargo", "tab_cargo_ratings" })
             {
@@ -2093,6 +2099,483 @@ void runCloneTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* windo
     Windows::Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(trainId));
     ticks(engine);
     cloneChecks(engine, touch, trainId, user);
+    touch.detach();
+    WindowManager::closeAllFloatingWindows();
+}
+
+void runDec18TouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    Config::get().uiProfile = Config::UiProfile::mobile;
+    App::GameTouch touch;
+    touch.attach(window);
+    WindowManager::closeAllFloatingWindows();
+    Gui::applyUiProfile();
+    SceneManager::setPauseFlag(PauseFlags::player);
+    GameCommands::setUpdatingCompanyId(CompanyManager::getControllingId());
+    const auto create = [](uint16_t model, EntityId head = EntityId::null) {
+        GameCommands::VehicleCreateArgs args{};
+        args.vehicleId = head;
+        args.vehicleType = model;
+        const auto result = GameCommands::doCommand(args, GameCommands::Flags::apply | GameCommands::Flags::noErrorWindow);
+        check(result != GameCommands::kFailure, "Create replacement fixture");
+        return head == EntityId::null ? GameCommands::getLegacyReturnState().lastCreatedVehicleId : head;
+    };
+    const auto orders = [](EntityId id) {
+        std::vector<uint64_t> result;
+        for (const auto& order : Vehicles::OrderRingView(EntityManager::get<Vehicles::VehicleHead>(id)->orderTableOffset))
+        {
+            result.push_back(order.getRaw());
+        }
+        return result;
+    };
+    const auto addWaypoint = [](EntityId id) {
+        auto* head = EntityManager::get<Vehicles::VehicleHead>(id);
+        Vehicles::OrderRouteWaypoint waypoint(World::TilePos2{ 40, 40 }, 0, 0, 0);
+        GameCommands::VehicleOrderInsertArgs args{};
+        args.head = id;
+        args.orderOffset = head->sizeOfOrderTable - 1;
+        args.rawOrder = waypoint.getRaw();
+        check(GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure, "Add route for replacement");
+    };
+    uint16_t engineModel = 0xFFFF;
+    for (uint16_t i = 0; i < ObjectManager::getMaxObjects(ObjectType::vehicle); ++i)
+    {
+        auto* obj = ObjectManager::get<VehicleObject>(i);
+        if (obj && obj->type == VehicleType::train && obj->power > 0)
+        {
+            engineModel = i;
+            break;
+        }
+    }
+    check(engineModel != 0xFFFF, "Powered rail vehicle loaded");
+    const auto trainId = create(engineModel);
+    auto* trainHead = EntityManager::get<Vehicles::VehicleHead>(trainId);
+    const auto oldEngine = (*Vehicles::Vehicle(*trainHead).cars.begin()).front->id;
+    uint16_t wagonModel = 0xFFFF;
+    for (uint16_t i = 0; i < ObjectManager::getMaxObjects(ObjectType::vehicle); ++i)
+    {
+        auto* obj = ObjectManager::get<VehicleObject>(i);
+        if (!obj || obj->type != VehicleType::train || obj->power != 0)
+        {
+            continue;
+        }
+        GameCommands::VehicleCreateArgs args{};
+        args.vehicleId = trainId;
+        args.vehicleType = i;
+        if (GameCommands::doCommand(args, GameCommands::Flags::noErrorWindow) != GameCommands::kFailure)
+        {
+            wagonModel = i;
+            break;
+        }
+    }
+    check(wagonModel != 0xFFFF, "Compatible wagon loaded");
+    for (int i = 0; i < 3; ++i)
+    {
+        create(wagonModel, trainId);
+    }
+    std::vector<EntityId> wagons;
+    for (const auto& car : Vehicles::Vehicle(*trainHead).cars)
+    {
+        if (car.front->id != oldEngine)
+        {
+            wagons.push_back(car.front->id);
+        }
+    }
+    addWaypoint(trainId);
+    const auto originalOrders = orders(trainId);
+    Windows::Vehicle::Details::open(trainHead);
+    ticks(engine);
+    tap(engine, touch, WindowType::vehicle, WidgetId("tabDetails"));
+    auto* detail = WindowManager::find(WindowType::vehicle);
+    auto componentPoint = widgetPoint(WindowType::vehicle, WidgetId("carList"));
+    const auto& list = *std::find_if(detail->widgets.begin(), detail->widgets.end(), [](const auto& w) { return w.id == WidgetId("carList"); });
+    componentPoint.y = detail->y + list.top + detail->rowHeight / 2;
+    queueTap(touch, componentPoint);
+    ticks(engine);
+    check(detail->selectedVehicleComponent == oldEngine, "Touch selects only the engine for replacement");
+    screenshot(user / "replace-engine-selected.png");
+    tap(engine, touch, WindowType::vehicle, WidgetId("replace_vehicle"));
+    auto* shop = WindowManager::find(WindowType::buildVehicle);
+    check(shop != nullptr, "Replace opens model picker");
+    int rowIndex = -1;
+    for (int i = 0; i < shop->rowCount; ++i)
+    {
+        if (shop->rowInfo[i] == engineModel)
+        {
+            rowIndex = i;
+        }
+    }
+    check(rowIndex >= 0, "Compatible engine offered for replacement");
+    auto item = widgetPoint(WindowType::buildVehicle, WidgetId("scrollview_vehicle_selection"));
+    const auto& shopList = *std::find_if(shop->widgets.begin(), shop->widgets.end(), [](const auto& w) { return w.id == WidgetId("scrollview_vehicle_selection"); });
+    item.y = shop->y + shopList.top + rowIndex * shop->rowHeight + shop->rowHeight / 2;
+    queueTap(touch, item);
+    ticks(engine);
+    check(shop->rowHover == engineModel, "Replacement model selected by touch");
+    const Vehicles::ReplacementRequest request{ trainId, oldEngine, engineModel };
+    const auto quote = Vehicles::quoteReplacement(request);
+    check(quote.has_value(), "Engine replacement can be priced");
+    for (const bool accept : { false, true })
+    {
+        const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
+        QuoteFeed feed{ &touch, accept, user / (accept ? "replace-confirm.png" : "replace-cancel.png"), cash };
+        Input::setTouchInputHook(QuoteFeed::pump, &feed);
+        queueTap(touch, widgetPoint(WindowType::buildVehicle, WidgetId("buy_vehicle")));
+        ticks(engine);
+        Input::setTouchInputHook([](void* context) { static_cast<App::GameTouch*>(context)->process(); }, &touch);
+        check(feed.stage >= 2, "Replacement cost confirmation responds to touch");
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() == cash - (accept ? quote->net : 0), "Replacement charges exact quote only after acceptance");
+        check(trainHead->getCarCount() == 4, "Replacement preserves train length");
+        check(orders(trainId) == originalOrders, "Replacement retains route on original head");
+        for (auto id : wagons)
+        {
+            check(EntityManager::get<Vehicles::VehicleBogie>(id)->head == trainId, "Replacement retains each original wagon");
+        }
+        if (!accept)
+        {
+            check((*Vehicles::Vehicle(*trainHead).cars.begin()).front->id == oldEngine, "Cancel retains original engine");
+        }
+    }
+    check((*Vehicles::Vehicle(*trainHead).cars.begin()).front->id != oldEngine, "Confirmed replacement swaps only engine");
+    screenshot(user / "replace-complete.png");
+    std::cout << "PASS touch engine replacement: quote, cancel, exact cost, retained cars and route\n";
+    // Aircraft and ships use the same replacement path for the entire unit.
+    CompanyManager::getPlayerCompany()->cash = currency48_t(10000000);
+    for (const auto type : { VehicleType::aircraft, VehicleType::ship })
+    {
+        uint16_t model = 0xFFFF;
+        for (uint16_t i = 0; i < ObjectManager::getMaxObjects(ObjectType::vehicle); ++i)
+        {
+            if (auto* obj = ObjectManager::get<VehicleObject>(i); obj && obj->type == type)
+            {
+                model = i;
+                break;
+            }
+        }
+        if (model == 0xFFFF)
+        {
+            continue;
+        }
+        WindowManager::closeAllFloatingWindows();
+        CompanyManager::getPlayerCompany()->unlockedVehicles.set(model, true);
+        const auto original = create(model);
+        if (type == VehicleType::ship)
+        {
+            addWaypoint(original);
+        }
+        else
+        {
+            // Aircraft accept only station orders. Use an owned station from the scenario.
+            for (auto& station : StationManager::stations())
+            {
+                if (station.owner != CompanyManager::getControllingId())
+                {
+                    continue;
+                }
+                Vehicles::OrderStopAt stop(station.id());
+                GameCommands::VehicleOrderInsertArgs args{};
+                args.head = original;
+                args.orderOffset = 0;
+                args.rawOrder = stop.getRaw();
+                check(GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure, "Add aircraft station order");
+                break;
+            }
+        }
+        if (orders(original).empty())
+        {
+            Vehicles::OrderWaitFor wait(0);
+            GameCommands::VehicleOrderInsertArgs args{};
+            args.head = original;
+            args.orderOffset = 0;
+            args.rawOrder = wait.getRaw();
+            check(GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure, "Add aircraft cargo order");
+        }
+        const auto route = orders(original);
+        const Vehicles::ReplacementRequest whole{ original, EntityId::null, model };
+        const auto cost = Vehicles::quoteReplacement(whole);
+        check(cost.has_value(), "Whole vehicle replacement quotes before buying");
+        const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
+        const auto result = Vehicles::replaceVehicle(whole);
+        check(result != EntityId::null && result != original, "Replace whole aircraft or ship");
+        check(!EntityManager::get<Vehicles::VehicleHead>(original), "Whole replacement retires old unit");
+        check(orders(result) == route, "Whole replacement retains route");
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() == cash - cost->net, "Whole replacement exact quoted cost");
+        check(!Vehicles::quoteReplacement({ result, EntityId::null, 0xFFFF }), "Invalid model rejected without spending");
+        std::cout << "PASS whole-vehicle replacement type=" << int(type) << '\n';
+    }
+    // Stock road engines often prohibit two powered units coupling together.
+    for (uint16_t model = 0; model < ObjectManager::getMaxObjects(ObjectType::vehicle); ++model)
+    {
+        auto* object = ObjectManager::get<VehicleObject>(model);
+        if (!object || object->type != VehicleType::truck)
+        {
+            continue;
+        }
+        CompanyManager::getPlayerCompany()->unlockedVehicles.set(model, true);
+        const auto truck = create(model);
+        auto* head = EntityManager::get<Vehicles::VehicleHead>(truck);
+        std::vector<EntityId> trailers;
+        for (uint16_t i = 0; i < ObjectManager::getMaxObjects(ObjectType::vehicle); ++i)
+        {
+            auto* trailer = ObjectManager::get<VehicleObject>(i);
+            if (!trailer || trailer->type != VehicleType::truck || trailer->power != 0 || i == model)
+            {
+                continue;
+            }
+            CompanyManager::getPlayerCompany()->unlockedVehicles.set(i, true);
+            GameCommands::VehicleCreateArgs args{};
+            args.vehicleId = truck;
+            args.vehicleType = i;
+            if (GameCommands::doCommand(args, GameCommands::Flags::noErrorWindow) == GameCommands::kFailure)
+            {
+                continue;
+            }
+            create(i, truck);
+            for (const auto& car : Vehicles::Vehicle(*head).cars)
+            {
+                if (car.front->objectId == i)
+                {
+                    trailers.push_back(car.front->id);
+                }
+            }
+            break;
+        }
+        addWaypoint(truck);
+        const auto route = orders(truck);
+        const Vehicles::ReplacementRequest roadRequest{ truck, (*Vehicles::Vehicle(*head).cars.begin()).front->id, model };
+        const auto roadQuote = Vehicles::quoteReplacement(roadRequest);
+        check(roadQuote.has_value(), "Road engine replacement excludes retired unit from coupling and length checks");
+        CompanyManager::getPlayerCompany()->cash = currency48_t(roadQuote->net + 1);
+        check(Vehicles::quoteReplacement(roadRequest).has_value(), "Trade-in credit counts toward replacement affordability");
+        const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
+        check(Vehicles::replaceVehicle(roadRequest) == truck, "Replace road engine on original vehicle");
+        check(orders(truck) == route && head->getCarCount() == trailers.size() + 1, "Road engine replacement preserves route and attached trailers");
+        for (auto id : trailers)
+        {
+            check(EntityManager::get<Vehicles::VehicleBogie>(id)->head == truck, "Original trailer retained");
+        }
+        check(CompanyManager::getPlayerCompany()->cash.asInt64() == cash - roadQuote->net, "Road replacement exact roadQuoted cost");
+        CompanyManager::getPlayerCompany()->cash = currency48_t(10000000);
+        std::cout << "PASS road engine replacement trailers=" << trailers.size() << '\n';
+        break;
+    }
+    // Drive the follow exception and route marker through actual finger events.
+    WindowManager::closeAllFloatingWindows();
+    for (int16_t y = 32; y < 56; ++y)
+    {
+        for (int16_t x = 32; x < 56; ++x)
+        {
+            auto tile = World::TileManager::get(World::TilePos2{ x, y });
+            check(tile.size() == 1, "Follow fixture uses empty terrain");
+            auto* surface = tile.surface();
+            surface->setBaseZ(8);
+            surface->setClearZ(8);
+            surface->setSlope(0);
+            surface->setWater(0);
+        }
+    }
+    std::array<World::Pos3, 16> rails;
+    auto pos = World::Pos3{ 50 * 32, 44 * 32, 32 };
+    const auto trackType = ObjectManager::get<VehicleObject>(engineModel)->trackType;
+    for (auto& rail : rails)
+    {
+        rail = pos;
+        GameCommands::TrackPlacementArgs args{};
+        args.pos = pos;
+        args.trackObjectId = trackType;
+        args.bridge = 0xFF;
+        check(GameCommands::doCommand(args, GameCommands::Flags::apply) != GameCommands::kFailure, "Build follow and route rail fixture");
+        pos += World::TrackData::getUnkTrack(0).pos;
+    }
+    const auto followId = create(engineModel);
+    GameCommands::VehiclePlacementArgs place{};
+    place.head = followId;
+    place.pos = rails[5];
+    place.trackAndDirection = 0;
+    place.trackProgress = 0;
+    check(GameCommands::doCommand(place, GameCommands::Flags::apply) != GameCommands::kFailure, "Place train for real follow test");
+    Windows::Vehicle::Main::open(EntityManager::get<Vehicles::VehicleBase>(followId));
+    ticks(engine);
+    tap(engine, touch, WindowType::vehicle, WidgetId("centreViewport"));
+    queueTap(touch, row(1));
+    ticks(engine);
+    auto* main = WindowManager::getMainWindow();
+    const auto followed = main->viewportConfigurations[0].viewportTargetSprite;
+    check(followed != EntityId::null, "Follow action locks camera to placed vehicle");
+    tap(engine, touch, WindowType::vehicle, WidgetId("closeButton"));
+    check(!WindowManager::find(WindowType::vehicle) && main->viewportConfigurations[0].viewportTargetSprite == followed, "Closing vehicle panel preserves follow");
+    screenshot(user / "follow-clear-screen.png");
+    finger(touch, SDL_EVENT_FINGER_DOWN, { 800, 400 });
+    touch.process();
+    check(main->viewportConfigurations[0].viewportTargetSprite == EntityId::null, "Next contact cancels clear-screen follow");
+    finger(touch, SDL_EVENT_FINGER_UP, { 800, 400 });
+    ticks(engine);
+    Windows::Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(followId));
+    ticks(engine);
+    tap(engine, touch, WindowType::vehicle, WidgetId("tabRoute"));
+    main->viewportZoomSet(ZoomLevel::full, false);
+    main->viewportCentreOnTile(rails[10]);
+    main->flags &= ~WindowFlags::scrollingToLocation;
+    main->viewportConfigurations[0].savedViewX -= 270;
+    main->viewportsUpdatePosition();
+    ticks(engine);
+    const auto railPoint = main->viewports[0]->viewportToWindow(World::gameToScreen(rails[10] + World::Pos3{ 16, 16, 0 }, WindowManager::getCurrentRotation()));
+    const auto beforeRoute = orders(followId);
+    queueTap(touch, { static_cast<float>(railPoint.x), static_cast<float>(railPoint.y + 6) });
+    ticks(engine);
+    check(World::hasMapSelectionFlag(World::MapSelectionFlags::enable), "Waypoint target has a visible single-tile highlight");
+    const auto selection = World::getMapSelectionArea();
+    check(selection.first == World::Pos2(rails[10]) && selection.second == selection.first, "Highlight marks exactly the touched rail tile");
+    check(orders(followId) == beforeRoute, "Preview does not insert an order before confirmation");
+    screenshot(user / "route-target-preview.png");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
+    check(orders(followId).size() == beforeRoute.size() + 1, "Confirm inserts the selected waypoint");
+    const Vehicles::OrderRouteWaypoint expectedWaypoint(World::toTileSpace(World::Pos2(rails[10])), 4, 0, 0);
+    check(orders(followId).back() == expectedWaypoint.getRaw(), "Confirmed waypoint matches highlighted tile and rail direction");
+    WindowManager::closeAllFloatingWindows();
+    Windows::Vehicle::Details::open(trainHead);
+    ticks(engine);
+    tap(engine, touch, WindowType::vehicle, WidgetId("tabCargo"));
+    screenshot(user / "vehicle-cargo-totals.png");
+    WindowManager::closeAllFloatingWindows();
+    setDate(Date{ 1971, MonthId::june, 11 });
+    ticks(engine);
+    screenshot(user / "hud-full-date.png");
+    Windows::Construction::openWithFlags(trackType);
+    ticks(engine);
+    tap(engine, touch, WindowType::construction, WidgetId("mobile_bridge"));
+    screenshot(user / "bridge-max-speeds.png");
+    WindowManager::closeAllFloatingWindows();
+    for (int16_t y = 33; y < 40; ++y)
+    {
+        for (int16_t x = 33; x < 54; ++x)
+        {
+            World::TileManager::get(World::TilePos2{ x, y }).surface()->setWater(8);
+        }
+    }
+    Windows::Construction::openWithFlags(1U << 30);
+    ticks(engine);
+    main->viewportCentreOnTile({ 46 * 32, 36 * 32, 128 });
+    main->flags &= ~WindowFlags::scrollingToLocation;
+    main->viewportConfigurations[0].savedViewX -= 270;
+    main->viewportsUpdatePosition();
+    Gfx::invalidateScreen();
+    ticks(engine);
+    const auto waterPoint = main->viewports[0]->viewportToWindow(World::gameToScreen({ 46 * 32 + 16, 36 * 32 + 16, 128 }, WindowManager::getCurrentRotation()));
+    queueTap(touch, { static_cast<float>(waterPoint.x), static_cast<float>(waterPoint.y) });
+    ticks(engine);
+    auto& dock = Windows::Construction::getConstructionState();
+    check(dock.stationCost != GameCommands::kFailure, "Open-ocean port preview is valid");
+    const auto dockAnchor = dock.stationGhostPos;
+    const auto dockRotation = dock.stationGhostRotation;
+    for (int turn = 1; turn <= 4; ++turn)
+    {
+        tap(engine, touch, WindowType::construction, WidgetId("rotate"));
+        check(dock.stationGhostPos == dockAnchor && dock.stationGhostRotation == ((dockRotation + turn) & 3), "Port preview rotates in place in every open-water orientation");
+        check(dock.stationCost != GameCommands::kFailure, "Each open-water orientation remains buildable");
+    }
+    tap(engine, touch, WindowType::construction, WidgetId("mobile_rotate_back"));
+    check(dock.stationGhostRotation == ((dockRotation + 3) & 3), "Port reverse rotate works");
+    screenshot(user / "port-open-water-rotation.png");
+    tap(engine, touch, WindowType::topToolbar, WidgetId("mobile_build"));
+    bool portBuilt = false;
+    for (const auto& entry : World::TileManager::get(dockAnchor))
+    {
+        portBuilt |= entry.type() == World::ElementType::station && !entry.isGhost();
+    }
+    check(portBuilt, "Confirm builds the previewed open-water port");
+    WindowManager::closeAllFloatingWindows();
+    for (auto& station : StationManager::stations())
+    {
+        if (station.owner != CompanyManager::getControllingId())
+        {
+            continue;
+        }
+        Windows::Station::open(station.id());
+        ticks(engine);
+        screenshot(user / "station-overview.png");
+        tap(engine, touch, WindowType::station, WidgetId("tab_cargo"));
+        screenshot(user / "station-cargo.png");
+        tap(engine, touch, WindowType::station, WidgetId("tab_cargo_ratings"));
+        screenshot(user / "station-ratings.png");
+        WindowManager::closeAllFloatingWindows();
+        break;
+    }
+    std::cout << "PASS clear-screen follow and confirmed route target highlight\n";
+    WindowManager::closeAllFloatingWindows();
+    for (auto& industry : IndustryManager::industries())
+    {
+        Windows::Industry::open(industry.id());
+        ticks(engine);
+        auto* info = WindowManager::find(WindowType::industry);
+        for (const char* tab : { "tab_industry", "tab_production", "tab_production_2", "tab_transported" })
+        {
+            info = WindowManager::find(WindowType::industry);
+            info->callPrepareDraw();
+            auto it = std::find_if(info->widgets.begin(), info->widgets.end(), [&](const auto& w) { return w.id == WidgetId(tab); });
+            if (it == info->widgets.end() || it->hidden)
+            {
+                continue;
+            }
+            const auto index = static_cast<WidgetIndex_t>(std::distance(info->widgets.begin(), it));
+            if (info->isDisabled(index))
+            {
+                continue;
+            }
+            tap(engine, touch, WindowType::industry, WidgetId(tab));
+            check(WindowManager::find(WindowType::industry)->currentTab == index - 4, "Industry side tab responds to touch");
+            screenshot(user / (std::string("industry-") + tab + ".png"));
+        }
+        WindowManager::closeAllFloatingWindows();
+        break;
+    }
+    for (const auto& tilePos : World::TilePosRangeView({ 1, 1 }, { 382, 382 }))
+    {
+        bool found = false;
+        for (const auto& entry : World::TileManager::get(tilePos))
+        {
+            if (const auto* b = entry.as<World::BuildingElement>(); b && !b->isGhost() && b->isConstructed())
+            {
+                const World::Pos3 buildingPos{ static_cast<int16_t>(tilePos.x * 32 + 16), static_cast<int16_t>(tilePos.y * 32 + 16), b->baseHeight() };
+                main->viewportCentreOnTile(buildingPos);
+                main->flags &= ~WindowFlags::scrollingToLocation;
+                main->viewportsUpdatePosition();
+                ticks(engine);
+                std::optional<Ios::TouchPoint> buildingPoint;
+                for (int z = b->baseHeight(); z <= b->clearHeight(); z += 4)
+                {
+                    const auto screen = main->viewports[0]->viewportToWindow(World::gameToScreen(buildingPos + World::Pos3{ 0, 0, static_cast<int16_t>(z - b->baseHeight()) }, WindowManager::getCurrentRotation()));
+                    const auto hit = ViewportInteraction::getItemLeft(screen.x, screen.y);
+                    if (hit.type == ViewportInteraction::InteractionItem::building)
+                    {
+                        buildingPoint = Ios::TouchPoint{ static_cast<float>(screen.x), static_cast<float>(screen.y) };
+                        break;
+                    }
+                }
+                if (!buildingPoint)
+                {
+                    continue;
+                }
+                std::cout << "CHECK building contact state=" << int(Input::state()) << " tool=" << Input::hasFlag(Input::Flags::toolActive) << " point=" << buildingPoint->x << ',' << buildingPoint->y << '\n';
+                queueTap(touch, *buildingPoint);
+                ticks(engine);
+                std::cout << "CHECK building result state=" << int(Input::state()) << " tool=" << Input::hasFlag(Input::Flags::toolActive) << '\n';
+                screenshot(user / "building-info.png");
+                check(WindowManager::find(WindowType::building) != nullptr, "Town building inspection opens");
+                tap(engine, touch, WindowType::building, WidgetId("town"));
+                check(WindowManager::find(WindowType::town) != nullptr, "Building Town action opens town details");
+                found = true;
+                break;
+            }
+        }
+        if (found)
+        {
+            break;
+        }
+    }
+    check(WindowManager::find(WindowType::town) != nullptr, "A map tap opens a building inspector with working Town navigation");
     touch.detach();
     WindowManager::closeAllFloatingWindows();
 }

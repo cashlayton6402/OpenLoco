@@ -176,6 +176,34 @@ namespace OpenLoco::GameCommands
         return false;
     }
 
+    static bool isOpenWaterPort(World::Pos2 pos)
+    {
+        const auto waterHeight = World::TileManager::get(pos).surface()->waterHeight();
+        const auto clearWater = [&](World::Pos2 test) {
+            if (!World::validCoords(test))
+            {
+                return false;
+            }
+            const auto* surface = World::TileManager::get(test).surface();
+            return surface && surface->water() && surface->waterHeight() == waterHeight && surface->baseHeight() < waterHeight;
+        };
+        for (const auto& offset : kPortBorderOffsets)
+        {
+            if (!clearWater(pos + World::toWorldSpace(offset)))
+            {
+                return false;
+            }
+        }
+        for (const auto& offset : getBuildingTileOffsets(true))
+        {
+            if (!clearWater(pos + offset.pos))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // 0x00493F0E
     static uint32_t createBuilding(const StationId stationId, const PortPlacementArgs& args, const Flags flags, World::TileClearance::RemovedBuildings& removedBuildings, const uint8_t buildingType)
     {
@@ -186,7 +214,7 @@ namespace OpenLoco::GameCommands
             auto* elSurface = World::TileManager::get(args.pos).surface();
             if (elSurface->water())
             {
-                isWaterIndustryPort = isValidWaterIndustryPort(args.pos);
+                isWaterIndustryPort = isValidWaterIndustryPort(args.pos) || isOpenWaterPort(args.pos);
                 if (!isWaterIndustryPort)
                 {
                     setErrorText(StringIds::can_only_be_built_on_water_next_to_water_based_industry);

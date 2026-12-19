@@ -50,6 +50,7 @@
 - (void)dismissGameData;
 - (void)playGame;
 - (void)importMods;
+- (void)manageMods;
 @end
 
 @implementation OpenLocoSetupController
@@ -110,7 +111,14 @@
     self.modButton.hidden = self.automatedCheck;
     [self.modButton addTarget:self action:@selector(importMods) forControlEvents:UIControlEventTouchUpInside];
     self.modImporter = [[OpenLocoModImporter alloc] initWithHost:self status:self.statusLabel];
-    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.playButton, self.checkButton, cancelImport, self.modButton ]];
+    UIButton* manageMods = [UIButton buttonWithType:UIButtonTypeSystem];
+    manageMods.configuration = [UIButtonConfiguration filledButtonConfiguration];
+    [manageMods setTitle:@"Manage imported mods" forState:UIControlStateNormal];
+    manageMods.accessibilityIdentifier = @"setup.manage-mods";
+    manageMods.hidden = self.automatedCheck;
+    [manageMods.heightAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
+    [manageMods addTarget:self action:@selector(manageMods) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ title, description, self.statusLabel, self.playButton, self.checkButton, cancelImport, self.modButton, manageMods ]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 24;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -161,9 +169,17 @@
 
 - (void)importMods
 {
-    if (!self.importer.busy && !self.automatedCheck)
+    if (!self.startRequested && !self.importer.busy && !self.automatedCheck)
     {
         [self.modImporter chooseFile];
+    }
+}
+
+- (void)manageMods
+{
+    if (!self.startRequested && !self.importer.busy && !self.automatedCheck)
+    {
+        [self.modImporter manageInstalled];
     }
 }
 

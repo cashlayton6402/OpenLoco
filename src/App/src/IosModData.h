@@ -1,10 +1,13 @@
 #pragma once
 
 #include "IosGameData.h"
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <random>
 #include <set>
 #include <span>
+#include <string_view>
 #include <zlib.h>
 
 // Data-only packs: no scripts, native libraries or original-data replacement.
@@ -248,6 +251,104 @@ namespace OpenLoco::Ios::Mods
         size_t scenarios = 0;
     };
 
+    struct InstalledPack
+    {
+        std::string id;
+        std::string name;
+        Summary files;
+        uintmax_t bytes = 0;
+        std::vector<std::string> contents;
+    };
+
+    inline bool isPackId(std::string_view id)
+    {
+        if (!id.starts_with("pack-"))
+        {
+            return false;
+        }
+        id.remove_prefix(5);
+        const auto split = id.find('-');
+        return split != 0 && split != std::string_view::npos && split + 1 < id.size()
+            && std::all_of(id.begin(), id.begin() + split, [](char c) { return c >= '0' && c <= '9'; })
+            && std::all_of(id.begin() + split + 1, id.end(), [](char c) { return c >= '0' && c <= '9'; });
+    }
+
+    inline std::vector<InstalledPack> installed(const fs::path& user)
+    {
+        const auto root = user / "Mods";
+        std::vector<InstalledPack> packs;
+        if (!fs::exists(root))
+        {
+            return packs;
+        }
+        require(!fs::is_symlink(fs::symlink_status(root)), "The imported mods folder is a link.");
+        for (const auto& dir : fs::directory_iterator(root))
+        {
+            const auto id = dir.path().filename().string();
+            if (!isPackId(id) || dir.is_symlink() || !dir.is_directory())
+            {
+                continue;
+            }
+            InstalledPack pack{ id, id };
+            std::ifstream title(dir.path() / "pack-name.txt", std::ios::binary);
+            std::getline(title, pack.name);
+            if (pack.name.empty() || pack.name.size() > 512)
+            {
+                pack.name = id;
+            }
+            for (const auto& file : fs::directory_iterator(dir.path()))
+            {
+                if (file.is_symlink() || !file.is_regular_file())
+                {
+                    continue;
+                }
+                const auto ext = GameData::lower(file.path().extension().string());
+                if (ext != ".dat" && ext != ".sc5")
+                {
+                    continue;
+                }
+                pack.bytes += file.file_size();
+                pack.files.objects += ext == ".dat";
+                pack.files.scenarios += ext == ".sc5";
+                std::string label = file.path().filename().string();
+                if (ext == ".dat")
+                {
+                    std::ifstream stream(file.path(), std::ios::binary);
+                    std::array<char, 16> header{};
+                    stream.read(header.data(), header.size());
+                    if (stream.gcount() == static_cast<std::streamsize>(header.size()))
+                    {
+                        label.assign(header.data() + 4, 8);
+                        std::erase_if(label, [](unsigned char c) { return c < 32 || c > 126; });
+                    }
+                }
+                pack.contents.push_back(label);
+            }
+            if (pack.name == id && !pack.contents.empty())
+            {
+                pack.name = pack.contents.front(); // Older imports have no name metadata.
+            }
+            packs.push_back(std::move(pack));
+        }
+        std::sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+        return packs;
+    }
+
+    inline void uninstall(const fs::path& user, std::string_view id)
+    {
+        require(isPackId(id), "Invalid imported mod pack.");
+        const auto root = user / "Mods";
+        const auto path = root / std::string(id);
+        require(!fs::is_symlink(fs::symlink_status(root)) && !fs::is_symlink(fs::symlink_status(path)) && fs::is_directory(path) && fs::canonical(path).parent_path() == fs::canonical(root), "The imported mod pack is unavailable or linked elsewhere.");
+        for (const auto& entry : fs::recursive_directory_iterator(path))
+        {
+            require(!entry.is_symlink(), "The imported mod pack contains a link.");
+        }
+        // Only a validated direct child of this application's Mods folder can
+        // be removed. Original game data, other packs and saves stay separate.
+        fs::remove_all(path);
+    }
+
     inline Summary install(const fs::path& source, const fs::path& user, const std::atomic_bool& cancelled)
     {
         auto entries = unpack(source, cancelled);
@@ -306,6 +407,11 @@ namespace OpenLoco::Ios::Mods
                 }
             }
             GameData::checkCancelled(cancelled);
+            std::ofstream title(stage / "pack-name.txt", std::ios::binary);
+            const auto name = source.filename().u8string();
+            title.write(reinterpret_cast<const char*>(name.data()), name.size());
+            title.close();
+            require(bool(title), "Could not store the mod pack name.");
             fs::create_directories(destination.parent_path());
             fs::rename(stage, destination); // Publish the whole pack, never half an import.
         }

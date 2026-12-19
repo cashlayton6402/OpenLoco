@@ -36,6 +36,7 @@
 #include "Vehicles/VehicleHead.h"
 #include "World/Company.h"
 #include "World/CompanyManager.h"
+#include "World/IndustryManager.h"
 #include "World/Station.h"
 #include "World/StationManager.h"
 #include <array>
@@ -71,7 +72,7 @@ namespace OpenLoco::Ui::MobileLayout
 
     static bool usesScaledTouchLayout(const Window& w)
     {
-        return Ui::isTouchInputEnabled() && (w.type == WindowType::cheats || w.type == WindowType::station || w.type == WindowType::industry);
+        return Ui::isTouchInputEnabled() && (w.type == WindowType::cheats || (!Ui::isMobileUi() && (w.type == WindowType::station || w.type == WindowType::industry)));
     }
 
     void restoreTouchLayout(Window& w)
@@ -164,6 +165,85 @@ namespace OpenLoco::Ui::MobileLayout
             widget.top = y;
             widget.bottom = y + height - 1;
         };
+        if (Ui::isMobileUi() && (w.type == WindowType::station || w.type == WindowType::industry))
+        {
+            const bool station = w.type == WindowType::station;
+            w.width = std::min<int>(680, Ui::width() - 104);
+            w.height = std::min<int>(station || w.currentTab == 3 ? 560 : 470, Ui::height() - 160);
+            w.x = 80;
+            w.y = 64;
+            w.flags |= WindowFlags::transparent | WindowFlags::noBackground;
+            w.touchRenderScale = station && (w.currentTab == 1 || w.currentTab == 2) ? 3.0f : 1.0f;
+            w.touchBaseWidgets.assign(w.widgets.begin(), w.widgets.end());
+            w.touchBaseSize = w.size();
+            if (station && w.currentTab >= 3)
+            {
+                w.rowHeight = 64;
+            }
+            int tabRow = 0, actionRow = 0;
+            for (size_t i = 0; i < w.widgets.size(); ++i)
+            {
+                auto& widget = w.widgets[i];
+                if (widget.type == WidgetType::frame || widget.type == WidgetType::label)
+                {
+                    widget.hidden = true;
+                }
+                else if (widget.type == WidgetType::panel)
+                {
+                    put(widget, 64, 40, w.width - 64, w.height - 40);
+                    widget.hidden = false;
+                    widget.events.draw = nullptr;
+                }
+                else if (widget.type == WidgetType::caption)
+                {
+                    put(widget, 72, 0, w.width - 128, 40);
+                    widget.events.draw = nullptr;
+                }
+                else if (widget.tooltip == StringIds::tooltip_close_window)
+                {
+                    put(widget, w.width - 48, 0, 44, 40);
+                    widget.events.draw = nullptr;
+                }
+                else if (widget.type == WidgetType::tab)
+                {
+                    widget.hidden = w.isDisabled(static_cast<WidgetIndex_t>(i));
+                    if (!widget.hidden)
+                    {
+                        put(widget, 0, 44 + tabRow++ * 56, 60, 52);
+                    }
+                    widget.events.draw = nullptr;
+                }
+                else if (widget.type == WidgetType::viewport)
+                {
+                    put(widget, 76, 52, w.width - 156, 156);
+                    if (auto* vp = w.viewports[0])
+                    {
+                        vp->x = widget.left + 1;
+                        vp->y = widget.top + 1;
+                        vp->width = widget.width() - 2;
+                        vp->height = widget.height() - 2;
+                        vp->viewWidth = vp->zoom.applyTo(vp->width);
+                        vp->viewHeight = vp->zoom.applyTo(vp->height);
+                        if (!w.savedView.isEmpty())
+                        {
+                            const auto centre = vp->centre2dCoordinates({ w.savedView.mapX, w.savedView.mapY, w.savedView.surfaceZ });
+                            vp->viewX = w.viewportConfigurations[0].savedViewX = centre.x;
+                            vp->viewY = w.viewportConfigurations[0].savedViewY = centre.y;
+                        }
+                    }
+                }
+                else if (widget.type == WidgetType::scrollview)
+                {
+                    put(widget, 76, 52, w.width - 88, w.height - (station && w.currentTab == 1 ? 180 : 128));
+                }
+                else if (widget.type == WidgetType::buttonWithImage && !widget.hidden)
+                {
+                    put(widget, w.width - 68, 52 + actionRow++ * 60, 56, 56);
+                    widget.events.draw = nullptr;
+                }
+            }
+            return;
+        }
         if (usesScaledTouchLayout(w))
         {
             for (auto& widget : w.widgets)
@@ -271,7 +351,7 @@ namespace OpenLoco::Ui::MobileLayout
                     }
                     if (widget.type == WidgetType::scrollview)
                     {
-                        widget.bottom = std::min<int>(widget.bottom, w.height - 104);
+                        widget.bottom = std::min<int>(widget.bottom, w.height - (w.currentTab == 2 ? 116 : 104));
                         if (shopping)
                         {
                             widget.hidden = true;
@@ -317,6 +397,33 @@ namespace OpenLoco::Ui::MobileLayout
                 if (widget.id == copy || widget.id == paste)
                 {
                     widget.events.draw = &drawTouchTextButton;
+                }
+            }
+        }
+        if (Ui::isMobileUi() && w.type == WindowType::vehicle && w.currentTab == 1)
+        {
+            const WidgetId id("replace_vehicle");
+            auto it = std::find_if(w.widgets.begin(), w.widgets.end(), [&](const auto& widget) { return widget.id == id; });
+            if (it == w.widgets.end())
+            {
+                w.widgets.push_back(Widgets::Button(id, { 0, 0 }, { 128, 40 }, WindowColour::secondary, StringIds::touch_replace_vehicle));
+                it = std::prev(w.widgets.end());
+            }
+            put(*it, w.width - 180, 0, 128, 40);
+            it->events.draw = &drawTouchTextButton;
+            const auto* head = EntityManager::get<Vehicles::VehicleHead>(EntityId(w.number));
+            const auto index = std::distance(w.widgets.begin(), it);
+            w.disabledWidgets &= ~(1ULL << index);
+            if (!head || head->owner != CompanyManager::getControllingId()
+                || ((head->mode == TransportMode::rail || head->mode == TransportMode::road) && w.selectedVehicleComponent == EntityId::null))
+            {
+                w.disabledWidgets |= 1ULL << index;
+            }
+            for (auto& widget : w.widgets)
+            {
+                if (widget.type == WidgetType::caption)
+                {
+                    widget.right = w.width - 184;
                 }
             }
         }
@@ -414,26 +521,34 @@ namespace OpenLoco::Ui::MobileLayout
         }
         if (w.type == WindowType::confirmationPrompt)
         {
-            w.height = 170;
-            w.width = std::min<int>(420, Ui::width() - 24);
+            w.height = w.mobilePage == 1 ? 330 : 170;
+            w.width = std::min<int>(w.mobilePage == 1 ? 600 : 420, Ui::width() - 24);
             for (auto& widget : w.widgets)
             {
                 if (widget.type == WidgetType::panel)
                 {
                     put(widget, 0, 0, w.width, w.height);
+                    if (Ui::isMobileUi())
+                    {
+                        widget.events.draw = nullptr;
+                    }
                 }
                 else if (widget.id == WidgetId("caption"))
                 {
                     put(widget, 1, 1, w.width - 2, 30);
+                    if (Ui::isMobileUi())
+                    {
+                        widget.events.draw = nullptr;
+                    }
                 }
                 else if (widget.id == WidgetId("okButton"))
                 {
-                    put(widget, 12, 114, w.width / 2 - 20, 44);
+                    put(widget, 12, w.height - 56, w.width / 2 - 20, 44);
                     widget.events.draw = &drawTouchTextButton;
                 }
                 else if (widget.id == WidgetId("cancelButton"))
                 {
-                    put(widget, w.width / 2 + 8, 114, w.width / 2 - 20, 44);
+                    put(widget, w.width / 2 + 8, w.height - 56, w.width / 2 - 20, 44);
                     widget.events.draw = &drawTouchTextButton;
                 }
             }
@@ -801,6 +916,8 @@ namespace OpenLoco::Ui::MobileLayout
             place(w, WidgetId("station"), 76, w.height - 256, 270, 56);
             place(w, WidgetId("station_dropdown"), 348, w.height - 256, 52, 56);
             place(w, WidgetId("rotate"), w.width - 252, w.height - 64, 60, 60);
+            w.widgets[Windows::Construction::Station::widx::rotate].image = ImageIds::rotate_object;
+            extra(w, WidgetId("mobile_rotate_back"), w.width - 316, w.height - 64, 60, 60);
             return;
         }
         if (w.type == WindowType::terraform && w.currentTab <= 3)
@@ -919,14 +1036,14 @@ namespace OpenLoco::Ui::MobileLayout
                     extra(w, WidgetId("mobile_rotate_back"), w.width - 136, w.height - 64 * (rows + 1), 60, 60);
                     auto& back = w.widgets[find(w, WidgetId("mobile_rotate_back"))];
                     back.type = WidgetType::buttonWithImage;
-                    back.image = ImageIds::construction_left_turnaround;
+                    back.image = ImageIds::rotate_object;
                     back.events.draw = &Widgets::ImageButton::draw;
                 }
                 if (w.mobilePage == 1)
                 {
                     for (size_t i = 0; i < std::size(bridgeIds) && state.bridgeList[i] != 0xFF; ++i)
                     {
-                        extra(w, WidgetId(bridgeIds[i]), 76 + static_cast<int>(i) * 64, bottom - (road ? 128 : 192), 60, 60);
+                        extra(w, WidgetId(bridgeIds[i]), 76 + static_cast<int>(i % 3) * 168, bottom - 340 + static_cast<int>(i / 3) * 92, 164, 88);
                     }
                 }
                 else
@@ -1068,6 +1185,25 @@ namespace OpenLoco::Ui::MobileLayout
 
     bool mouseUp(Window& w, [[maybe_unused]] WidgetIndex_t unusedIndex, WidgetId id)
     {
+        if (w.type == WindowType::vehicle && id == WidgetId("replace_vehicle"))
+        {
+            const auto* head = EntityManager::get<Vehicles::VehicleHead>(EntityId(w.number));
+            if (head && head->owner == CompanyManager::getControllingId())
+            {
+                Windows::BuildVehicle::openReplacement(head->id, head->mode == TransportMode::air || head->mode == TransportMode::water ? EntityId::null : w.selectedVehicleComponent);
+            }
+            return true;
+        }
+        if (w.type == WindowType::construction && w.currentTab == 1 && (Windows::Construction::getConstructionState().byte_1136063 & 0xC0)
+            && (id == WidgetId("rotate") || id == WidgetId("mobile_rotate_back")))
+        {
+            auto& state = Windows::Construction::getConstructionState();
+            Windows::Construction::removeConstructionGhosts();
+            state.constructionRotation = (state.constructionRotation + (id == WidgetId("rotate") ? 1 : 3)) & 3;
+            state.stationCost = GameCommands::kFailure;
+            w.invalidate();
+            return true;
+        }
         if (w.type == WindowType::construction && id == WidgetId("tab_construction") && w.currentTab == 0)
         {
             const auto tracks = companyGetAvailableRailTracks(CompanyManager::getControllingId());
@@ -1216,6 +1352,229 @@ namespace OpenLoco::Ui::MobileLayout
 
     bool draw(Window& w, Gfx::DrawingContext& ctx)
     {
+        if (w.type == WindowType::station || w.type == WindowType::industry)
+        {
+            panel(ctx, 64, 0, w.width - 64, w.height, w.widgets[1].text, FormatArgumentsView(w.widgets[1].textArgs));
+            w.draw(ctx); // Native viewport/scroll controls, with touch-sized chrome.
+            const auto* skin = ObjectManager::get<InterfaceSkinObject>();
+            for (size_t i = 0; i < w.widgets.size(); ++i)
+            {
+                const auto& widget = w.widgets[i];
+                if (widget.hidden)
+                {
+                    continue;
+                }
+                if (widget.type == WidgetType::tab)
+                {
+                    button(ctx, widget, w.isActivated(static_cast<WidgetIndex_t>(i)));
+                    uint32_t image = skin->img + InterfaceSkin::ImageIds::toolbar_stations;
+                    if (w.type == WindowType::industry)
+                    {
+                        image = skin->img + (i == 4 ? InterfaceSkin::ImageIds::toolbar_menu_industries : i == 7 ? InterfaceSkin::ImageIds::tab_transported_frame0
+                                                                                                                : InterfaceSkin::ImageIds::tab_production_frame0);
+                    }
+                    else if (i == 5)
+                    {
+                        image = skin->img + InterfaceSkin::ImageIds::tab_cargo_units_frame0;
+                    }
+                    else if (i == 6)
+                    {
+                        image = skin->img + InterfaceSkin::ImageIds::tab_performance_index_frame0;
+                    }
+                    else if (i >= 7)
+                    {
+                        constexpr uint32_t icons[] = { InterfaceSkin::ImageIds::vehicle_train_frame_0, InterfaceSkin::ImageIds::vehicle_buses_frame_0, InterfaceSkin::ImageIds::vehicle_trucks_frame_0, InterfaceSkin::ImageIds::vehicle_trams_frame_0, InterfaceSkin::ImageIds::vehicle_aircraft_frame_0, InterfaceSkin::ImageIds::vehicle_ships_frame_0 };
+                        image = skin->img + icons[i - 7];
+                    }
+                    sprite(ctx, { widget.midX(), widget.midY() }, image, 48, 44, i == 4 && w.type == WindowType::station);
+                }
+                else if (widget.tooltip == StringIds::tooltip_close_window)
+                {
+                    button(ctx, widget);
+                    const auto ink = Colours::getShade(Colour::white, 9);
+                    ctx.drawLine({ widget.midX() - 9, widget.midY() - 9 }, { widget.midX() + 9, widget.midY() + 9 }, ink);
+                    ctx.drawLine({ widget.midX() - 9, widget.midY() + 9 }, { widget.midX() + 9, widget.midY() - 9 }, ink);
+                }
+                else if (widget.type == WidgetType::buttonWithImage)
+                {
+                    button(ctx, widget, w.isActivated(static_cast<WidgetIndex_t>(i)), w.isDisabled(static_cast<WidgetIndex_t>(i)));
+                    sprite(ctx, { widget.midX(), widget.midY() }, widget.image, 44, 44);
+                }
+            }
+            const int left = 80, width = w.width - 104;
+            if (w.type == WindowType::station)
+            {
+                auto* station = StationManager::get(StationId(w.number));
+                if (!station)
+                {
+                    return true;
+                }
+                if (w.currentTab == 0)
+                {
+                    station->getStatusString(StringManager::getBufferString(StringIds::buffer_1250));
+                    wrappedText(ctx, { left, 224 }, width, 70, StringIds::buffer_1250);
+                }
+                if (w.currentTab <= 1)
+                {
+                    const int y = w.currentTab == 0 ? 308 : w.height - 96;
+                    text(ctx, { left, y }, width, StringIds::mobile_accepts, {}, Colour::yellow);
+                    int x = left, rowY = y + 30;
+                    for (uint8_t c = 0; c < std::size(station->cargoStats); ++c)
+                    {
+                        if (const auto* cargo = ObjectManager::get<CargoObject>(c); cargo && station->cargoStats[c].isAccepted())
+                        {
+                            sprite(ctx, { x + 15, rowY + 12 }, cargo->unitInlineSprite, 24, 24);
+                            x += 32;
+                            if (x > w.width - 48)
+                            {
+                                x = left;
+                                rowY += 30;
+                            }
+                        }
+                    }
+                }
+            }
+            else
+            {
+                auto* industry = IndustryManager::get(IndustryId(w.number));
+                if (!industry)
+                {
+                    return true;
+                }
+                const auto* object = industry->getObject();
+                if (w.currentTab == 0)
+                {
+                    industry->getStatusString(StringManager::getBufferString(StringIds::buffer_1250));
+                    wrappedText(ctx, { left, 222 }, width, 58, StringIds::buffer_1250);
+                    auto* buffer = StringManager::getBufferString(StringIds::buffer_1250);
+                    *buffer = 0;
+                    object->getRequiredCargoString(buffer);
+                    FormatArguments required{};
+                    required.push(*buffer ? StringIds::buffer_1250 : StringIds::touch_building_none);
+                    wrappedText(ctx, { left, 294 }, width, 66, StringIds::mobile_industry_requires, required);
+                    *buffer = 0;
+                    object->getProducedCargoString(buffer);
+                    FormatArguments produced{};
+                    produced.push(StringIds::buffer_1250);
+                    wrappedText(ctx, { left, 366 }, width, 66, StringIds::mobile_industry_produces, produced);
+                }
+                else if (w.currentTab == 1 || w.currentTab == 2)
+                {
+                    const int cargoIndex = w.currentTab - 1;
+                    const auto* cargo = object->producedCargoType[cargoIndex] == 0xFF ? nullptr : ObjectManager::get<CargoObject>(object->producedCargoType[cargoIndex]);
+                    if (cargo)
+                    {
+                        FormatArguments label{};
+                        label.push(cargo->unitsAndCargoName);
+                        text(ctx, { left, 56 }, width, StringIds::production_graph_label, label);
+                    }
+                    const auto* history = cargoIndex == 0 ? industry->producedCargoMonthlyHistory1 : industry->producedCargoMonthlyHistory2;
+                    const int count = industry->producedCargoMonthlyHistorySize[cargoIndex];
+                    const int graphLeft = left + 112, graphTop = 108, graphBottom = w.height - 58, graphWidth = width - 124;
+                    for (int tick = 0; tick <= 5; ++tick)
+                    {
+                        const int y = graphBottom - tick * (graphBottom - graphTop) / 5;
+                        ctx.drawLine({ graphLeft, y }, { graphLeft + graphWidth, y }, Colours::getShade(Colour::grey, 7));
+                        FormatArguments value{};
+                        value.push<int32_t>(tick * 2550);
+                        text(ctx, { left, y - 10 }, 104, StringIds::population_graph_people, value);
+                    }
+                    for (int i = 1; i < count; ++i)
+                    {
+                        const int x1 = graphLeft + (i - 1) * graphWidth / std::max(1, count - 1);
+                        const int x2 = graphLeft + i * graphWidth / std::max(1, count - 1);
+                        ctx.drawLine({ x1, graphBottom - history[i - 1] * (graphBottom - graphTop) / 255 }, { x2, graphBottom - history[i] * (graphBottom - graphTop) / 255 }, Colours::getShade(Colour::yellow, 9));
+                    }
+                    const int currentMonth = getCurrentYear() * 12 + enumValue(getCurrentMonth());
+                    int previousLabelX = -100;
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const int month = currentMonth - (count - 1 - i);
+                        const int x = graphLeft + i * graphWidth / std::max(1, count - 1);
+                        if ((month % 12 == 0 || i == 0 || i == count - 1) && x - previousLabelX >= 74)
+                        {
+                            FormatArguments label{};
+                            label.push<uint16_t>(month / 12);
+                            text(ctx, { x - 35, graphBottom + 14 }, 70, StringIds::population_graph_year, label);
+                            previousLabelX = x;
+                        }
+                    }
+                }
+                else
+                {
+                    const bool twoColumns = industry->canReceiveCargo() && industry->canProduceCargo();
+                    const int columnWidth = twoColumns ? (width - 24) / 2 : width;
+                    const int outputLeft = twoColumns ? left + columnWidth + 24 : left;
+                    const auto cargoAmount = [&](int x, int y, uint8_t type, uint32_t amount) {
+                        if (type == 0xFF)
+                        {
+                            return;
+                        }
+                        if (const auto* cargo = ObjectManager::get<CargoObject>(type))
+                        {
+                            FormatArguments args{};
+                            args.push(amount == 1 ? cargo->unitNameSingular : cargo->unitNamePlural);
+                            args.push<uint32_t>(amount);
+                            text(ctx, { x, y }, columnWidth, StringIds::black_stringid, args);
+                        }
+                    };
+                    if (industry->canReceiveCargo())
+                    {
+                        wrappedText(ctx, { left, 56 }, columnWidth, 60, StringIds::received_cargo, {}, Colour::yellow);
+                        int y = 122;
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            if (object->requiredCargoType[i] == 0xFF)
+                            {
+                                continue;
+                            }
+                            cargoAmount(left, y, object->requiredCargoType[i], industry->receivedCargoQuantityPreviousMonth[i]);
+                            y += 32;
+                        }
+                        wrappedText(ctx, { left, 282 }, columnWidth, 60, StringIds::cargo_awaiting_processing, {}, Colour::yellow);
+                        y = 348;
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            if (object->requiredCargoType[i] == 0xFF)
+                            {
+                                continue;
+                            }
+                            cargoAmount(left, y, object->requiredCargoType[i], industry->receivedCargoQuantityDailyTotal[i]);
+                            y += 32;
+                        }
+                    }
+                    if (industry->canProduceCargo())
+                    {
+                        wrappedText(ctx, { outputLeft, 56 }, columnWidth, 60, StringIds::produced_cargo, {}, Colour::yellow);
+                        int y = 122;
+                        for (int i = 0; i < 2; ++i)
+                        {
+                            if (object->producedCargoType[i] == 0xFF)
+                            {
+                                continue;
+                            }
+                            cargoAmount(outputLeft, y, object->producedCargoType[i], industry->producedCargoQuantityPreviousMonth[i]);
+                            FormatArguments percent{};
+                            percent.push<uint16_t>(industry->producedCargoPercentTransportedPreviousMonth[i]);
+                            text(ctx, { outputLeft + 12, y + 28 }, columnWidth - 12, StringIds::production_transported_percent, percent);
+                            y += 64;
+                        }
+                        wrappedText(ctx, { outputLeft, 282 }, columnWidth, 60, StringIds::cargo_awaiting_transport, {}, Colour::yellow);
+                        y = 348;
+                        for (int i = 0; i < 2; ++i)
+                        {
+                            if (object->producedCargoType[i] == 0xFF)
+                            {
+                                continue;
+                            }
+                            cargoAmount(outputLeft, y, object->producedCargoType[i], industry->outputBuffer[i]);
+                            y += 32;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
         if (w.type == WindowType::vehicle)
         {
             panel(ctx, 64, 0, w.width - 64, w.height, StringIds::empty);
@@ -1255,6 +1614,14 @@ namespace OpenLoco::Ui::MobileLayout
         if (w.type == WindowType::construction && (Windows::Construction::getConstructionState().byte_1136063 & 0xC0) != 0)
         {
             w.draw(ctx);
+            for (const auto& widget : w.widgets)
+            {
+                if (!widget.hidden && (widget.id == WidgetId("rotate") || widget.id == WidgetId("mobile_rotate_back")))
+                {
+                    button(ctx, widget);
+                    sprite(ctx, { widget.midX(), widget.midY() }, ImageIds::rotate_object, 48, 48, false, widget.id == WidgetId("mobile_rotate_back"));
+                }
+            }
             const auto station = find(w, WidgetId("station"));
             if (station != kWidgetIndexNull)
             {
@@ -1316,6 +1683,11 @@ namespace OpenLoco::Ui::MobileLayout
                         }
                     }
                 }
+                else if (widget.id == WidgetId("mobile_rotate_back") || widget.id == WidgetId("rotate_90"))
+                {
+                    button(ctx, widget);
+                    sprite(ctx, { widget.midX(), widget.midY() }, ImageIds::rotate_object, 48, 48, false, widget.id == WidgetId("mobile_rotate_back"));
+                }
                 else if (widget.type == WidgetType::buttonWithImage && widget.content != Widget::kContentNull)
                 {
                     button(ctx, widget, (w.activatedWidgets & (1ULL << i)) != 0, w.isDisabled(i));
@@ -1342,7 +1714,11 @@ namespace OpenLoco::Ui::MobileLayout
                             continue;
                         }
                         button(ctx, widget, state.lastSelectedBridge == state.bridgeList[b]);
-                        sprite(ctx, { widget.midX(), widget.midY() }, ObjectManager::get<BridgeObject>(state.bridgeList[b])->image);
+                        const auto* bridge = ObjectManager::get<BridgeObject>(state.bridgeList[b]);
+                        sprite(ctx, { widget.midX(), widget.top + 29 }, bridge->image, 100, 46);
+                        FormatArguments speed{};
+                        speed.push(bridge->maxSpeed);
+                        text(ctx, { widget.left + 6, widget.bottom - 27 }, widget.width() - 12, bridge->maxSpeed == kSpeed16Null ? StringIds::unlimited_speed : StringIds::velocity, speed);
                     }
                 }
             }
@@ -1417,6 +1793,70 @@ namespace OpenLoco::Ui::MobileLayout
 
     bool drawScroll(Window& w, Gfx::DrawingContext& ctx, [[maybe_unused]] uint32_t index)
     {
+        if (w.type == WindowType::station)
+        {
+            const auto* station = StationManager::get(StationId(w.number));
+            if (!station)
+            {
+                return true;
+            }
+            if (w.currentTab >= 3)
+            {
+                for (int i = 0; i < w.rowCount; ++i)
+                {
+                    const auto* head = EntityManager::get<Vehicles::VehicleHead>(EntityId(w.rowInfo[i]));
+                    if (!head)
+                    {
+                        continue;
+                    }
+                    const int y = i * w.rowHeight;
+                    FormatArguments name{};
+                    name.push(head->ordinalNumber);
+                    text(ctx, { 8, y }, w.width - 110, head->name, name, Colour::yellow);
+                    drawTrainInline(ctx, Vehicles::Vehicle(*head), { 8, y + 34 });
+                }
+                return true;
+            }
+            int y = 0;
+            for (uint8_t i = 0; i < std::size(station->cargoStats); ++i)
+            {
+                const auto& stats = station->cargoStats[i];
+                const auto* cargo = ObjectManager::get<CargoObject>(i);
+                if (!cargo || (w.currentTab == 1 ? stats.quantity == 0 : stats.empty()))
+                {
+                    continue;
+                }
+                sprite(ctx, { 18, y + 14 }, cargo->unitInlineSprite, 24, 24);
+                if (w.currentTab == 1)
+                {
+                    FormatArguments args{};
+                    args.push(cargo->unitNamePlural);
+                    args.push<uint32_t>(stats.quantity);
+                    text(ctx, { 40, y + 2 }, w.width - 140, StringIds::black_stringid, args);
+                    y += 36;
+                    if (stats.origin != StationId(w.number))
+                    {
+                        if (const auto* origin = StationManager::get(stats.origin))
+                        {
+                            FormatArguments name{};
+                            name.push(origin->name);
+                            name.push(origin->town);
+                            text(ctx, { 40, y }, w.width - 140, StringIds::title_station, name);
+                        }
+                        y += 30;
+                    }
+                }
+                else
+                {
+                    text(ctx, { 40, y + 2 }, w.width - 240, cargo->name);
+                    FormatArguments percent{};
+                    percent.push<uint16_t>(stats.rating * 100 / 256);
+                    text(ctx, { w.width - 210, y + 2 }, 116, StringIds::station_cargo_rating_percent, percent);
+                    y += 30;
+                }
+            }
+            return true;
+        }
         if (companyPage(w) && w.currentTab == 3 && w.mobilePage == 1)
         {
             const auto* company = CompanyManager::get(CompanyId(w.number));

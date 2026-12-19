@@ -573,6 +573,16 @@ namespace OpenLoco::Input
                             break;
                         }
 
+                        case InteractionItem::building:
+                        {
+                            const auto* building = static_cast<World::TileElementEntry*>(interaction.object)->as<World::BuildingElement>();
+                            if (building && !building->isGhost())
+                            {
+                                Ui::Windows::Building::open(World::Pos3{ interaction.pos, building->baseHeight() });
+                            }
+                            break;
+                        }
+
                         default:
                             break;
                     }

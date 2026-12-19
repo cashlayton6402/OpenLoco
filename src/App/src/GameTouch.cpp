@@ -1,6 +1,7 @@
 #include "GameTouch.h"
 #include <OpenLoco/Config.h>
 #include <OpenLoco/Input.h>
+#include <OpenLoco/Localisation/StringIds.h>
 #include <OpenLoco/Map/MapSelection.h>
 #include <OpenLoco/Map/Tile.h>
 #include <OpenLoco/SceneManager.h>
@@ -543,15 +544,31 @@ namespace OpenLoco::App
             std::vector<TouchAction> actions;
             if (event.type == SDL_EVENT_FINGER_DOWN)
             {
+                const auto scale = Config::get().scaleFactor;
+                const Point contact{ static_cast<int32_t>(point.x / scale), static_cast<int32_t>(point.y / scale) };
+                const auto* contactWindow = WindowManager::findAt(contact);
+                bool closingVehicle = false;
+                if (contactWindow && contactWindow->type == WindowType::vehicle)
+                {
+                    for (const auto& widget : contactWindow->widgets)
+                    {
+                        closingVehicle |= !widget.hidden && widget.tooltip == StringIds::tooltip_close_window
+                            && contact.x >= contactWindow->x + widget.left && contact.x <= contactWindow->x + widget.right
+                            && contact.y >= contactWindow->y + widget.top && contact.y <= contactWindow->y + widget.bottom;
+                    }
+                }
                 if (auto* main = WindowManager::getMainWindow(); main && Windows::Main::viewportIsFocusedOnAnyEntity(*main))
                 {
-                    // Any contact releases tracking before taps, drags or pinches
-                    // are handled. Start the gesture from the current camera.
-                    auto& view = main->viewportConfigurations[0];
-                    view.viewportTargetSprite = EntityId::null;
-                    view.savedViewX = main->viewports[0]->viewX;
-                    view.savedViewY = main->viewports[0]->viewY;
-                    main->flags &= ~WindowFlags::scrollingToLocation;
+                    // Closing the vehicle panel leaves a clear-screen follow
+                    // view. The next contact anywhere else releases tracking.
+                    if (!closingVehicle)
+                    {
+                        auto& view = main->viewportConfigurations[0];
+                        view.viewportTargetSprite = EntityId::null;
+                        view.savedViewX = main->viewports[0]->viewX;
+                        view.savedViewY = main->viewports[0]->viewY;
+                        main->flags &= ~WindowFlags::scrollingToLocation;
+                    }
                 }
                 if (!_gestures.active())
                 {

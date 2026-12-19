@@ -2269,6 +2269,15 @@ namespace OpenLoco::StringIds
     constexpr StringId touch_paste_routes = 2550;
     constexpr StringId touch_clone_price = 2547;
     constexpr StringId touch_selected_signal = 2551;
+    constexpr StringId touch_building_rating = 2552;
+    constexpr StringId touch_building_no_rating = 2553;
+    constexpr StringId touch_building_town = 2554;
+    constexpr StringId touch_building_contribution = 2555;
+    constexpr StringId touch_building_construction = 2556;
+    constexpr StringId touch_replace_vehicle = 2557;
+    constexpr StringId touch_replace_price = 2558;
+    constexpr StringId touch_replace_pickup = 2559;
+    constexpr StringId touch_building_none = 2560;
     constexpr StringId touch_close = 2544;
     constexpr StringId touch_filters = 2545;
     constexpr StringId touch_toggle_asset = 2546;

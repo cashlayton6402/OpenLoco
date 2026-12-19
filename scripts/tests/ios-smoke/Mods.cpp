@@ -125,6 +125,33 @@ static int runImportChecks()
         save(root / "one.DAT", dat);
         auto summary = Mods::install(root / "one.DAT", root / "user", cancelled);
         check(summary.objects == 1 && summary.scenarios == 0, "Raw DAT import failed");
+        auto packs = Mods::installed(root / "user");
+        check(packs.size() == 1 && packs[0].name == "one.DAT" && packs[0].files.objects == 1 && packs[0].bytes == dat.size(), "Installed pack listing loses its name or contents");
+        const auto originalId = packs[0].id;
+        const auto otherPack = root / "user/Mods/pack-1-1";
+        fs::copy(root / "user/Mods" / originalId, otherPack, fs::copy_options::recursive);
+        fs::create_directories(root / "user/save");
+        save(root / "user/save/keep.SV5", dat);
+        for (const auto* invalidId : { "../save", "pack-1-1/../../save", "", "pack-1-", "pack--1" })
+        {
+            bool denied = false;
+            try
+            {
+                Mods::uninstall(root / "user", invalidId);
+            }
+            catch (const std::exception&)
+            {
+                denied = true;
+            }
+            check(denied, "Uninstall accepted an arbitrary path");
+        }
+        Mods::uninstall(root / "user", originalId);
+        check(!fs::exists(root / "user/Mods" / originalId) && fs::is_regular_file(otherPack / "0.dat"), "Uninstall removed the wrong pack");
+        check(Mods::readFile(root / "user/save/keep.SV5") == dat && Mods::readFile(root / "one.DAT") == dat, "Uninstall changed a save or import source");
+        check(Mods::installed(root / "user").size() == 1, "Uninstalled pack remains visible");
+        fs::remove(otherPack / "pack-name.txt");
+        check(Mods::installed(root / "user")[0].name == "AAAAAAAA", "Older unnamed packs cannot be identified");
+        check(Mods::install(root / "one.DAT", root / "user", cancelled).objects == 1, "An uninstalled pack cannot be reimported");
         for (bool compressed : { false, true })
         {
             save(root / "pack.olmod", zip("vehicles/test.DAT", dat, compressed));
