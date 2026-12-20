@@ -459,6 +459,9 @@ namespace OpenLoco::GameCommands
             const auto randVal = newIndustry->prng.randNext() & 0xFF;
             newIndustry->dailyProductionTarget[i] = (((initalRate.max - initalRate.min) * randVal) / 256) + initalRate.min;
 
+            newIndustry->initialProductionTarget[i] = newIndustry->dailyProductionTarget[i];
+            newIndustry->recentService[i] = 0xFF;
+
             if (SceneManager::isEditorMode())
             {
                 newIndustry->dailyProduction[i] = newIndustry->dailyProductionTarget[i];

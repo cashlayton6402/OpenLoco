@@ -323,7 +323,11 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         // Clicking a file, with right mouse button
         else
         {
-            processFileForDelete(self, entry);
+            // Imported maps are managed as packs, outside the current folder.
+            if (_fileType != BrowseFileType::landscape || entry.parent_path() / "" == _currentDirectory / "")
+            {
+                processFileForDelete(self, entry);
+            }
         }
     }
 
@@ -813,7 +817,7 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
             }
         }
 
-        if (Ui::isTouchInputEnabled() && _fileType == BrowseFileType::landscape && _type == browse_type::save)
+        if (Ui::isTouchInputEnabled() && _fileType == BrowseFileType::landscape)
         {
             auto addScenarios = [&](const fs::path& folder, bool recursive) {
                 std::error_code ec;
@@ -822,7 +826,7 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
                     return;
                 }
                 auto add = [&](const auto& file) {
-                    if (file.is_regular_file(ec) && S5::matchesFilter(file.path(), _filter)
+                    if (!file.is_symlink(ec) && file.is_regular_file(ec) && S5::matchesFilter(file.path(), _filter)
                         && std::find(_files.begin(), _files.end(), file.path()) == _files.end())
                     {
                         _files.push_back(file.path());
@@ -843,7 +847,10 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
                     }
                 }
             };
-            addScenarios(Environment::getPathNoWarning(Environment::PathId::scenarios), false);
+            if (_type == browse_type::save)
+            {
+                addScenarios(Environment::getPathNoWarning(Environment::PathId::scenarios), false);
+            }
             addScenarios(Platform::getUserDirectory() / "Mods", true);
         }
         std::sort(_files.begin(), _files.end(), [](const fs::path& a, const fs::path& b) -> bool {

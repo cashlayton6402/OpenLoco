@@ -187,7 +187,7 @@ namespace OpenLoco::Ios::GameData
         read(stream, buffer.data(), 4);
         if (read32(buffer.data()) != checksum)
         {
-            throw std::runtime_error("A scenario checksum is invalid. Copy the original Scenarios folder again.");
+            throw std::runtime_error("SC5 checksum failed. The file is damaged or incomplete. Try a fresh copy.");
         }
     }
 

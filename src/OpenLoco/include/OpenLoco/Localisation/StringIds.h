@@ -2278,6 +2278,10 @@ namespace OpenLoco::StringIds
     constexpr StringId touch_replace_price = 2558;
     constexpr StringId touch_replace_pickup = 2559;
     constexpr StringId touch_building_none = 2560;
+    constexpr StringId enhancedIndustryGrowth = 2561;
+    constexpr StringId enhancedIndustryGrowthTip = 2562;
+    constexpr StringId industryGrowthFactor = 2563;
+    constexpr StringId industryGrowthFactorValue = 2564;
     constexpr StringId touch_close = 2544;
     constexpr StringId touch_filters = 2545;
     constexpr StringId touch_toggle_asset = 2546;

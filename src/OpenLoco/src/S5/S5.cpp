@@ -1077,6 +1077,11 @@ namespace OpenLoco::S5
 
         if (s5Header.type == S5Type::scenario)
         {
+            if (s5Header.hasFlags(HeaderFlags::hasSaveDetails))
+            {
+                (void)fs.readChunk();
+            }
+
             // 0x009DA285 = 1
             // 0x009CCA54 _previewOptions
 

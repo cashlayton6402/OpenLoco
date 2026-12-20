@@ -7,6 +7,7 @@
 #include <OpenLoco/Game.h>
 #include <OpenLoco/GameCommands/General/LoadSaveQuit.h>
 #include <OpenLoco/GameCommands/Vehicles/CreateVehicle.h>
+#include <OpenLoco/GameState.h>
 #include <OpenLoco/Graphics/Gfx.h>
 #include <OpenLoco/Graphics/RenderTarget.h>
 #include <OpenLoco/Graphics/SoftwareDrawingEngine.h>
@@ -25,6 +26,7 @@
 #include <OpenLoco/Ui/WindowManager.h>
 #include <OpenLoco/Vehicles/VehicleHead.h>
 #include <OpenLoco/World/CompanyManager.h>
+#include <OpenLoco/World/IndustryManager.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
@@ -47,6 +49,7 @@ void runMainMenuInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wi
 
 void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 void runRemovalTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
+void runGrowthChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 void runDec18TouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 
 void runCloneTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, OpenLoco::EntityId trainId, const fs::path& user);
@@ -147,9 +150,100 @@ static void runFreshLaunchChecks(OpenLoco::App::EngineSession& engine, SDL_Windo
     std::cout << "PASS editor recovery never bypasses the main menu\n";
 }
 
+// Run against a supplied SC5 with packed industry objects. Nothing is written
+// back to the scenario or DATs.
+static void checkModGrowth()
+{
+    using namespace OpenLoco;
+    Config::get().enhancedIndustryGrowth = true;
+    Config::get().industryGrowthFactor = 3;
+    IndustryManager::setFlags(IndustryManager::getFlags() | IndustryManager::Flags::disallowIndustriesCloseDown);
+    int producers = 0;
+    int processors = 0;
+    for (auto& industry : IndustryManager::industries())
+    {
+        const auto& header = ObjectManager::getHeader({ ObjectType::industry, industry.objectId });
+        if (header.isVanilla())
+        {
+            continue;
+        }
+        const auto original = industry;
+        auto* object = reinterpret_cast<IndustryObject*>(ObjectManager::getAny({ ObjectType::industry, industry.objectId }));
+        const auto originalObject = *object;
+        industry.under_construction = 0xFF;
+        const auto month = [&]() {
+            getGameState().rng = Core::Prng(0, 1234567); // Force a successful roll.
+            industry.tickMonthly();
+        };
+        const auto active = [&](size_t slot) {
+            return object->producedCargoType[slot] != 0xFF && industry.initialProductionTarget[slot] > 1;
+        };
+        if (industry.canReceiveCargo() && !active(0) && !active(1))
+        {
+            for (size_t i = 0; i < 2; ++i)
+            {
+                industry.producedCargoQuantityMonthlyTotal[i] = 100;
+                industry.producedCargoQuantityDeliveredMonthlyTotal[i] = 95;
+            }
+            month();
+            require(industry.dailyProductionTarget[0] == original.dailyProductionTarget[0] && industry.dailyProductionTarget[1] == original.dailyProductionTarget[1], "Mod processor must remain input driven");
+            ++processors;
+        }
+        else if (active(0))
+        {
+            const int base = industry.initialProductionTarget[0];
+            std::cout << "CHECK " << header.getName() << " base " << base << " receives cargo " << industry.canReceiveCargo() << '\n';
+            for (int i = 0; i < 80; ++i)
+            {
+                industry.producedCargoQuantityMonthlyTotal[0] = 100;
+                industry.producedCargoQuantityDeliveredMonthlyTotal[0] = 95;
+                month();
+            }
+            require(industry.dailyProductionTarget[0] * 255 / 256 == (base * 255 / 256) * 3, "Custom producer reaches configured output cap");
+            std::cout << "PASS " << header.getName() << " grew from " << base - 1 << " to " << industry.dailyProductionTarget[0] * 255 / 256 << " per day\n";
+
+            // Exercise a DAT without classic flags and with mixed service.
+            object->flags &= ~(IndustryObjectFlags::canIncreaseProduction | IndustryObjectFlags::canDecreaseProduction);
+            object->producedCargoType[1] = object->producedCargoType[0];
+            industry = original;
+            industry.under_construction = 0xFF;
+            industry.initialProductionTarget[1] = industry.dailyProductionTarget[1] = 20;
+            industry.recentService[0] = industry.recentService[1] = 0xFF;
+            industry.producedCargoQuantityMonthlyTotal[0] = 10;
+            industry.producedCargoQuantityDeliveredMonthlyTotal[0] = 0;
+            industry.producedCargoQuantityMonthlyTotal[1] = 90;
+            industry.producedCargoQuantityDeliveredMonthlyTotal[1] = 90;
+            month();
+            require(industry.recentService[0] == 90 && industry.dailyProductionTarget[0] > base && industry.dailyProductionTarget[1] > 20, "Unflagged two-output mod uses volume-weighted service");
+            // Only the second output is active in some mods. Ensure an unused
+            // first slot does not supply cargo or count towards service.
+            object->producedCargoType[0] = 0xFF;
+            industry.recentService[0] = industry.recentService[1] = 0xFF;
+            const auto before = industry.dailyProductionTarget[1];
+            industry.producedCargoQuantityMonthlyTotal[0] = 400;
+            industry.producedCargoQuantityMonthlyTotal[1] = 100;
+            industry.producedCargoQuantityDeliveredMonthlyTotal[1] = 95;
+            month();
+            require(industry.recentService[0] == 95 && industry.dailyProductionTarget[1] > before, "Mod with only a secondary output");
+            Config::get().enhancedIndustryGrowth = false;
+            const auto target = industry.dailyProductionTarget[1];
+            industry.producedCargoQuantityMonthlyTotal[1] = 100;
+            industry.producedCargoQuantityDeliveredMonthlyTotal[1] = 95;
+            month();
+            require(industry.dailyProductionTarget[1] == target, "Disabling enhanced growth restores original DAT rules");
+            Config::get().enhancedIndustryGrowth = true;
+            ++producers;
+        }
+        *object = originalObject;
+        industry = original;
+    }
+    require(producers || processors, "Fixture needs modded industries");
+    std::cout << "PASS mod growth for " << producers << " producers and " << processors << " processors\n";
+}
+
 int main(int argc, char** argv)
 {
-    if (argc < 3 || argc > 4)
+    if (argc < 3 || argc > 5 || (argc == 5 && std::string_view(argv[4]) != "mod-growth"))
     {
         return 2;
     }
@@ -206,7 +300,10 @@ int main(int argc, char** argv)
         }
         std::atomic_bool cancelled{ false };
         require(Mods::install(fixture, storage, cancelled).objects == 1, "Import a private real-format bridge fixture");
-        require(Mods::install(installation / "Scenarios" / "Boulder Breakers.SC5", storage, cancelled).scenarios == 1, "Import a real-format scenario fixture");
+        const bool customMap = argc >= 4 && OpenLoco::Ios::GameData::lower(fs::u8path(argv[3]).extension().string()) == ".sc5";
+        const auto source = customMap ? fs::u8path(argv[3]) : installation / "Scenarios" / "Boulder Breakers.SC5";
+        const auto imported = Mods::install(source, storage, cancelled);
+        require(imported.scenarios == 1, "Import a real-format scenario fixture");
         fs::path modScenario;
         for (const auto& pack : fs::directory_iterator(storage / "Mods"))
         {
@@ -252,6 +349,18 @@ int main(int argc, char** argv)
         require(OpenLoco::Ui::WindowManager::find(OpenLoco::Ui::WindowType::scenarioSelect) != nullptr, "Open scenario selection through callback input");
         screenshot(fs::u8path(argv[1]) / "scenarios.png");
         std::cout << "PASS scenario selection through callback input\n";
+        if (imported.landscapes)
+        {
+            OpenLoco::SceneManager::requestSceneLoad(OpenLoco::SceneManager::SceneId::editor, OpenLoco::ScenarioManager::getScenarioPath(modScenario), OpenLoco::S5::LoadFlags::landscape);
+            frames(engine, 10);
+            require(OpenLoco::SceneManager::isEditorMode(), "Load imported landscape in the editor");
+            screenshot(storage / "landscape.png");
+            std::cout << "PASS imported editor landscape\n";
+            engine.stop();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 0;
+        }
         require(OpenLoco::Scenario::loadAndStart(modScenario), "Load a real scenario");
         frames(engine, 8);
         require(OpenLoco::SceneManager::getCurrentScene() == OpenLoco::SceneManager::SceneId::gameplay, "Enter gameplay scene");
@@ -260,6 +369,22 @@ int main(int argc, char** argv)
         require(OpenLoco::ScenarioManager::getScenarioTicks() > before, "Advance the actual world simulation");
         std::cout << "PASS real scenario gameplay, simulation ticks=" << OpenLoco::ScenarioManager::getScenarioTicks() << '\n';
         screenshot(fs::u8path(argv[1]) / "gameplay.png");
+        if (customMap || (argc == 4 && std::string_view(argv[3]) == "growth"))
+        {
+            if (argc == 5)
+            {
+                checkModGrowth();
+            }
+            else if (!customMap)
+            {
+                runGrowthChecks(engine, window, storage);
+            }
+            std::cout << "PASS COMPLETE scenario probe\n";
+            engine.stop();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 0;
+        }
         if (argc == 4 && std::string_view(argv[3]) == "startup")
         {
             runFreshLaunchChecks(engine, window, installation, fs::u8path(argv[1]), modScenario);

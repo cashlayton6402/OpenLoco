@@ -100,6 +100,38 @@ static Bytes zip(std::string name, Bytes content, bool compressed = false, uint3
     return result;
 }
 
+// Enough SC5 framing to exercise the importer without bundling game data.
+static Bytes scenario(bool landscape)
+{
+    Bytes data;
+    auto appendChunk = [&](const Bytes& chunk) {
+        data.push_back(0);
+        put(data, data.size(), static_cast<uint32_t>(chunk.size()));
+        data.insert(data.end(), chunk.begin(), chunk.end());
+    };
+    Bytes header(32);
+    header[0] = 1;
+    put(header, 4, 0x62262);
+    appendChunk(header);
+    Bytes options(0x431A);
+    options[0] = landscape ? 1 : 0xFF;
+    appendChunk(options);
+    appendChunk(Bytes(13744, 0xFF));
+    Bytes state(32);
+    state[16] = 1;
+    appendChunk(state);
+    appendChunk(Bytes(8));
+    appendChunk(Bytes(8));
+    appendChunk(Bytes(64));
+    uint32_t checksum = 0;
+    for (auto byte : data)
+    {
+        checksum += byte;
+    }
+    put(data, data.size(), checksum);
+    return data;
+}
+
 static int runImportChecks()
 {
     const auto root = fs::temp_directory_path() / ("openloco-mod-test-" + std::to_string(std::random_device{}()));
@@ -176,6 +208,27 @@ static int runImportChecks()
         reject(truncated);
         reject(zip("readme.txt", Bytes{ 'a' }));
         reject(Bytes(30), "invalid.sc5");
+        auto map = scenario(false);
+        save(root / "The Hill.SC5", map);
+        summary = Mods::install(root / "The Hill.SC5", root / "maps", cancelled);
+        check(summary.scenarios == 1 && summary.landscapes == 0, "Standalone playable SC5 import");
+        save(root / "map.zip", zip("maps/Editor Map.sc5", scenario(true), true));
+        summary = Mods::install(root / "map.zip", root / "maps", cancelled);
+        check(summary.scenarios == 1 && summary.landscapes == 1, "Compressed landscape import");
+        check(Mods::installed(root / "maps").size() == 2, "Installed maps missing");
+        map.back() ^= 1;
+        reject(map, "checksum.sc5");
+        map.resize(map.size() - 25);
+        reject(map, "partial.sc5");
+        try
+        {
+            (void)Mods::isEditorLandscape(map);
+            check(false, "Accepted truncated map");
+        }
+        catch (const std::runtime_error& error)
+        {
+            check(std::string_view(error.what()).starts_with("Incomplete SC5"), "Missing SC5 truncation diagnostic");
+        }
         cancelled.store(true);
         reject(dat, "cancelled.dat");
         cancelled.store(false);

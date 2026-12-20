@@ -632,7 +632,10 @@ namespace OpenLoco::Ui
             return;
         }
         const auto mapAnchor = vp->windowToViewport(anchor - position());
-        const float total = std::clamp(vp->zoom.applyTo(1) * vp->smoothScale / ratio, 1.0f, static_cast<float>(1 << ZoomLevel::max));
+        // Keep the renderer at full detail when magnifying. Negative zoom levels
+        // would round one screen pixel down to zero in the integer transforms.
+        constexpr float minScale = 1.0f / (1 << -ZoomLevel::min);
+        const float total = std::clamp(vp->zoom.applyTo(1) * vp->smoothScale / ratio, minScale, static_cast<float>(1 << ZoomLevel::max));
         int level = 0;
         while (level < ZoomLevel::max && (1 << (level + 1)) <= total)
         {

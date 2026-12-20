@@ -4,6 +4,7 @@
 #include <Message.h>
 #include <OpenLoco/Core/FileSystem.hpp>
 #include <OpenLoco/Logging.h>
+#include <algorithm>
 #include <fstream>
 #include <locale>
 #include <yaml-cpp/exceptions.h>
@@ -218,6 +219,8 @@ namespace OpenLoco::Config
         _config.displayLockedVehicles = config["displayLockedVehicles"].as<bool>(false);
         _config.townGrowthDisabled = config["townGrowthDisabled"].as<bool>(false);
         _config.trainsReverseAtSignals = config["trainsReverseAtSignals"].as<bool>(false);
+        _config.enhancedIndustryGrowth = config["enhancedIndustryGrowth"].as<bool>(false);
+        _config.industryGrowthFactor = std::clamp(config["industryGrowthFactor"].as<int32_t>(kDefaultIndustryGrowthFactor), kMinIndustryGrowthFactor, kMaxIndustryGrowthFactor);
         _config.disableStationSizeLimit = config["disableStationSizeLimit"].as<bool>(false);
         _config.showAiPlanningAsGhosts = config["showAiPlanningAsGhosts"].as<bool>(false);
         _config.keepCargoModifyPickup = config["keepCargoModifyPickup"].as<bool>(false);
@@ -363,6 +366,8 @@ namespace OpenLoco::Config
         node["invertRightMouseViewPan"] = _config.invertRightMouseViewPan;
         node["townGrowthDisabled"] = _config.townGrowthDisabled;
         node["trainsReverseAtSignals"] = _config.trainsReverseAtSignals;
+        node["enhancedIndustryGrowth"] = _config.enhancedIndustryGrowth;
+        node["industryGrowthFactor"] = _config.industryGrowthFactor;
         node["disableStationSizeLimit"] = _config.disableStationSizeLimit;
         node["showAiPlanningAsGhosts"] = _config.showAiPlanningAsGhosts;
         node["keepCargoModifyPickup"] = _config.keepCargoModifyPickup;

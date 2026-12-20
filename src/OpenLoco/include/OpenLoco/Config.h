@@ -11,6 +11,10 @@
 
 namespace OpenLoco::Config
 {
+    constexpr int32_t kMinIndustryGrowthFactor = 2;
+    constexpr int32_t kMaxIndustryGrowthFactor = 20;
+    constexpr int32_t kDefaultIndustryGrowthFactor = 11;
+
     enum class UiProfile : uint8_t
     {
         classic,
@@ -211,6 +215,8 @@ namespace OpenLoco::Config
         bool townGrowthDisabled = false;
         bool trainsReverseAtSignals = true;
         bool disableStationSizeLimit = false;
+        bool enhancedIndustryGrowth = false;
+        int32_t industryGrowthFactor = kDefaultIndustryGrowthFactor;
         bool showAiPlanningAsGhosts = false;
         bool keepCargoModifyPickup = false;
 

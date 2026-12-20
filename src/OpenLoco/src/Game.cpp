@@ -121,7 +121,9 @@ namespace OpenLoco::Game
             if (auto res = Game::loadLandscapeOpen())
             {
                 // 0x0043C087
-                auto path = fs::u8path(*res).replace_extension(S5::extensionSC5);
+                // Use the exact selected filename. Imported .sc5 paths can be
+                // case-sensitive on iOS.
+                auto path = fs::u8path(*res);
                 _activeSavePath = path.u8string();
 
                 // 0x004424CE

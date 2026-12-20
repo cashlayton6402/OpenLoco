@@ -47,7 +47,11 @@ namespace OpenLoco::S5
         uint8_t producedCargoMonthlyHistory1[20 * 12];           // 0x1AB (20 years, 12 months)
         uint8_t producedCargoMonthlyHistory2[20 * 12];           // 0x29B
         int32_t history_min_production[2];                       // 0x38B
-        uint8_t pad_393[0x453 - 0x393];
+        // Versioned extension in unused S5 space. Older files have no signature.
+        uint32_t growthSignature;
+        uint16_t initialProductionTarget[2];
+        uint8_t recentService[2];
+        uint8_t pad_39D[0x453 - 0x39D];
     };
     static_assert(sizeof(Industry) == 0x453);
 #pragma pack(pop)

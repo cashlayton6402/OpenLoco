@@ -4,6 +4,8 @@
 
 namespace OpenLoco::S5
 {
+    static constexpr uint32_t kGrowthSignature = 0x31475249; // IRG1
+
     S5::Industry exportIndustry(const OpenLoco::Industry& src)
     {
         S5::Industry dst{};
@@ -56,6 +58,9 @@ namespace OpenLoco::S5
         std::ranges::copy(src.producedCargoMonthlyHistory2, dst.producedCargoMonthlyHistory2);
         std::ranges::copy(src.history_min_production, dst.history_min_production);
 
+        dst.growthSignature = kGrowthSignature;
+        std::ranges::copy(src.initialProductionTarget, dst.initialProductionTarget);
+        std::ranges::copy(src.recentService, dst.recentService);
         return dst;
     }
 
@@ -107,6 +112,12 @@ namespace OpenLoco::S5
         std::ranges::copy(src.producedCargoMonthlyHistory2, dst.producedCargoMonthlyHistory2);
         std::ranges::copy(src.history_min_production, dst.history_min_production);
 
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const bool hasGrowthData = src.growthSignature == kGrowthSignature;
+            dst.initialProductionTarget[i] = hasGrowthData ? src.initialProductionTarget[i] : src.dailyProductionTarget[i];
+            dst.recentService[i] = hasGrowthData && src.recentService[i] <= 100 ? src.recentService[i] : 0xFF;
+        }
         return dst;
     }
 }

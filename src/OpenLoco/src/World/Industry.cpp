@@ -1,4 +1,5 @@
 #include "World/Industry.h"
+#include "Config.h"
 #include "Date.h"
 #include "GameCommands/GameCommands.h"
 #include "GameCommands/Industries/RemoveIndustry.h"
@@ -16,6 +17,7 @@
 #include "Objects/IndustryObject.h"
 #include "Objects/ObjectManager.h"
 #include "Random.h"
+#include "SceneManager.h"
 #include "ViewportManager.h"
 #include "World/IndustryManager.h"
 #include "World/StationManager.h"
@@ -249,10 +251,6 @@ namespace OpenLoco
 
             if (outputBuffer[i] >= 8)
             {
-                const auto quantityToSend = std::min<uint16_t>(outputBuffer[i], 255);
-                outputBuffer[i] -= quantityToSend;
-                producedCargoQuantityMonthlyTotal[i] = Math::Bound::add(producedCargoQuantityMonthlyTotal[i], quantityToSend);
-
                 std::vector<StationId> stations;
                 for (auto stationId : producedCargoStatsStation[i])
                 {
@@ -262,10 +260,134 @@ namespace OpenLoco
                     }
                 }
 
-                const auto quantityDelivered = StationManager::deliverCargoToStations(stations, indObj->producedCargoType[i], quantityToSend);
-                producedCargoQuantityDeliveredMonthlyTotal[i] = Math::Bound::add(quantityDelivered, producedCargoQuantityDeliveredMonthlyTotal[i]);
+                // Station delivery takes a byte. A grown primary producer can exceed
+                // one load per day, even after switching back to classic growth.
+                const auto quantity = dailyProduction[i] > 255 ? outputBuffer[i] : std::min<uint16_t>(outputBuffer[i], 255);
+                outputBuffer[i] -= quantity;
+                producedCargoQuantityMonthlyTotal[i] = Math::Bound::add(producedCargoQuantityMonthlyTotal[i], quantity);
+                for (uint16_t remaining = quantity; remaining != 0;)
+                {
+                    const auto batch = static_cast<uint8_t>(std::min<uint16_t>(remaining, 255));
+                    const auto delivered = StationManager::deliverCargoToStations(stations, indObj->producedCargoType[i], batch);
+                    producedCargoQuantityDeliveredMonthlyTotal[i] = Math::Bound::add(delivered, producedCargoQuantityDeliveredMonthlyTotal[i]);
+                    remaining -= batch;
+                }
             }
         }
+    }
+
+    // Chances are monthly percentages. A single roll keeps growth and decline
+    // mutually exclusive and both cargo outputs take the same percentage step.
+    static int productionChangePercent(int service, IndustryObjectFlags growthFlags)
+    {
+        struct Band
+        {
+            int minimumService;
+            int up;
+            int down;
+        };
+        static constexpr Band bands[] = {
+            { 90, 15, 0 },
+            { 80, 10, 0 },
+            { 70, 6, 0 },
+            { 60, 3, 1 },
+            { 40, 0, 3 },
+            { 0, 0, 6 },
+        };
+        const auto& band = *std::ranges::find_if(bands, [service](const Band& b) { return service >= b.minimumService; });
+        const int roll = gPrng1().randNext(99);
+        if (roll < band.up && (growthFlags & IndustryObjectFlags::canIncreaseProduction) != IndustryObjectFlags::none)
+        {
+            return gPrng1().randNext(5, 15);
+        }
+        if (roll >= band.up && roll < band.up + band.down && (growthFlags & IndustryObjectFlags::canDecreaseProduction) != IndustryObjectFlags::none)
+        {
+            return -gPrng1().randNext(5, 10);
+        }
+        return 0;
+    }
+
+    static bool updateEnhancedProduction(Industry& industry, const IndustryObject& object)
+    {
+        // Mods may use either or both output slots. Weight each by the actual
+        // volume produced, so a small by-product cannot dominate the result.
+        uint32_t produced = 0;
+        uint32_t delivered = 0;
+        for (size_t i = 0; i < 2; ++i)
+        {
+            if (object.producedCargoType[i] == 0xFF || !industry.initialProductionTarget[i])
+            {
+                continue;
+            }
+            produced += industry.producedCargoQuantityMonthlyTotal[i];
+            delivered += std::min(industry.producedCargoQuantityMonthlyTotal[i], industry.producedCargoQuantityDeliveredMonthlyTotal[i]);
+        }
+        auto& history = industry.recentService;
+        const auto service = static_cast<uint8_t>(produced ? delivered * 100 / produced : 0xFF);
+        int total = 0;
+        int months = 0;
+        for (auto value : { service, history[0], history[1] })
+        {
+            if (value <= 100)
+            {
+                total += value;
+                ++months;
+            }
+        }
+        history[1] = history[0];
+        history[0] = service;
+        // Some DAT authors omit the classic random production flags. Use
+        // the same enhanced rules for standalone and scenario-packed mods.
+        constexpr auto both = IndustryObjectFlags::canIncreaseProduction | IndustryObjectFlags::canDecreaseProduction;
+        auto growthFlags = object.flags & both;
+        if (growthFlags != both && !ObjectManager::getHeader({ ObjectType::industry, industry.objectId }).isVanilla())
+        {
+            growthFlags = both;
+        }
+        if (growthFlags == IndustryObjectFlags::none)
+        {
+            return false;
+        }
+        const int percent = produced != 0 ? productionChangePercent(total / months, growthFlags) : 0;
+        bool increased = false;
+        bool decreased = false;
+        for (size_t i = 0; i < 2; ++i)
+        {
+            auto& target = industry.dailyProductionTarget[i];
+            const int base = industry.initialProductionTarget[i];
+            if (!base || !target || object.producedCargoType[i] == 0xFF)
+            {
+                continue;
+            }
+            // At full efficiency the game generates floor(target * 255 / 256).
+            // Scale that output so a target of 10 grows from 9 to 99 at 11x.
+            const int maxOutput = (base * 255 / 256) * Config::get().industryGrowthFactor;
+            // Keep 31 days within the 16-bit monthly cargo counters.
+            const int limit = std::max(base, std::min(2048, (maxOutput * 256 + 254) / 255));
+            int next = target;
+            if (percent > 0)
+            {
+                next += std::max(1, (target * percent + 50) / 100);
+            }
+            else if (percent < 0 && target > base)
+            {
+                next = std::max(base, target - std::max(1, (target * -percent + 50) / 100));
+            }
+            const int bounded = std::min(limit, next);
+            increased |= bounded > target;
+            decreased |= bounded < target;
+            target = static_cast<uint16_t>(bounded);
+        }
+        if (increased || decreased)
+        {
+            const auto* news = StringManager::getString(decreased ? object.nameDownProduction : object.nameUpProduction);
+            if (news != nullptr && news[0] != 0)
+            {
+                MessageManager::post(decreased ? MessageType::industryProductionDown : MessageType::industryProductionUp, CompanyId::null, enumValue(industry.id()), 0xFFFF);
+            }
+            return true;
+        }
+        return false;
     }
 
     // 0x00453868
@@ -285,18 +407,31 @@ namespace OpenLoco
         }
         bool hasEvent = false;
         const auto* indObj = getObject();
-        if (under_construction == 0xFF
-            && (!hasFlags(IndustryFlags::closingDown))
-            && indObj->requiredCargoType[0] == 0xFF)
+        const bool enhanced = Config::get().enhancedIndustryGrowth && !SceneManager::isNetworked();
+        if (!enhanced)
         {
-            if (isMonthlyProductionUp())
+            recentService[0] = recentService[1] = 0xFF;
+        }
+        if (under_construction == 0xFF
+            && !hasFlags(IndustryFlags::closingDown))
+        {
+            if (enhanced)
+            {
+                // A mod can produce cargo independently and process deliveries.
+                // Scale only its own daily targets, never its conversion yield.
+                if (initialProductionTarget[0] != 0 || initialProductionTarget[1] != 0)
+                {
+                    hasEvent = updateEnhancedProduction(*this, *indObj);
+                }
+            }
+            else if (indObj->requiredCargoType[0] == 0xFF && isMonthlyProductionUp())
             {
                 dailyProductionTarget[0] = std::min(100, dailyProductionTarget[0] * 2);
                 dailyProductionTarget[1] = std::min(100, dailyProductionTarget[1] * 2);
                 MessageManager::post(MessageType::industryProductionUp, CompanyId::null, enumValue(id()), 0xFFFF);
                 hasEvent = true;
             }
-            else if (isMonthlyProductionDown())
+            else if (indObj->requiredCargoType[0] == 0xFF && isMonthlyProductionDown())
             {
                 dailyProductionTarget[0] /= 2;
                 dailyProductionTarget[1] /= 2;

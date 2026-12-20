@@ -63,7 +63,7 @@
     }
     const auto& pack = _packs.at(indexPath.row);
     cell.textLabel.text = [NSString stringWithUTF8String:pack.name.c_str()];
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu objects · %lu scenarios · %.1f MB", (unsigned long)pack.files.objects, (unsigned long)pack.files.scenarios, pack.bytes / 1000000.0];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu objects · %lu maps · %.1f MB", (unsigned long)pack.files.objects, (unsigned long)pack.files.scenarios, pack.bytes / 1000000.0];
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
@@ -205,7 +205,14 @@
                                          try
                                          {
                                              const auto summary = OpenLoco::Ios::Mods::install(std::filesystem::path(readable.fileSystemRepresentation), OpenLoco::Platform::getUserDirectory(), *cancelled);
-                                             message = [NSString stringWithFormat:@"Imported %lu objects and %lu scenarios. Tap Play game to load them. Choose new objects in the scenario editor; saved games keep their existing object set.", (unsigned long)summary.objects, (unsigned long)summary.scenarios];
+                                             if (summary.scenarios != 0)
+                                             {
+                                                 message = [NSString stringWithFormat:@"Imported %lu objects, %lu scenarios and %lu editor landscapes. Tap Play game. Find scenarios under New Game and landscapes in Scenario Editor > Load Landscape.", (unsigned long)summary.objects, (unsigned long)(summary.scenarios - summary.landscapes), (unsigned long)summary.landscapes];
+                                             }
+                                             else
+                                             {
+                                                 message = [NSString stringWithFormat:@"Imported %lu objects. Tap Play game to load them. Choose new objects in the scenario editor; saved games keep their existing object set.", (unsigned long)summary.objects];
+                                             }
                                          }
                                          catch (const std::filesystem::filesystem_error&)
                                          {

@@ -2610,3 +2610,7 @@ strings:
   2558: "New unit: {CURRENCY32}{NEWLINE}Old unit credit: {CURRENCY32}{NEWLINE}Net cost: {CURRENCY32}{NEWLINE}{NEWLINE}Your route is retained. Modifying vehicles can clear carried cargo."
   2559: "Pick up the vehicle before replacing it."
   2560: "None"
+  2561: "Enhanced industry growth"
+  2562: "Industries, including mods, grow their own output based on three months of service. Cargo conversion rates stay the same. Single player only."
+  2563: "Maximum growth"
+  2564: "{COLOUR BLACK}{INT32}x"

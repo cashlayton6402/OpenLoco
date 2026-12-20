@@ -427,14 +427,9 @@ namespace OpenLoco::Scenario
                 {
                     cargoObject = ObjectManager::get<CargoObject>(objective.deliveredCargoType);
                 }
-                if (cargoObject == nullptr)
-                {
-                    args.push(StringIds::empty);
-                }
-                else
-                {
-                    args.push(cargoObject->unitNamePlural);
-                }
+                // Packed cargo may be unavailable until the first scenario load.
+                // Its fallback must still consume the 32-bit delivery amount.
+                args.push(cargoObject == nullptr ? StringIds::num_units : cargoObject->unitNamePlural);
                 args.push(objective.deliveredCargoAmount);
                 break;
             }

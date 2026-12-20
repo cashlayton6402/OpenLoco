@@ -2518,7 +2518,7 @@ namespace OpenLoco::Ui::Windows::Options
 
     namespace Misc
     {
-        static constexpr Ui::Size kWindowSize = { 420, 266 };
+        static constexpr Ui::Size kWindowSize = { 420, 352 };
 
         enum widx
         {
@@ -2542,6 +2542,10 @@ namespace OpenLoco::Ui::Windows::Options
             autosave_amount_down_btn,
             autosave_amount_up_btn,
             export_plugin_objects,
+            enhancedGrowth,
+            growthFactorLabel,
+            growthFactorDown,
+            growthFactorUp,
         };
 
         namespace Widx
@@ -2558,6 +2562,9 @@ namespace OpenLoco::Ui::Windows::Options
             constexpr WidgetId kAutosaveAmount{ "autosave_amount" };
             constexpr WidgetId kAutosaveAmountDownBtn{ "autosave_amount_down_btn" };
             constexpr WidgetId kAutosaveAmountUpBtn{ "autosave_amount_up_btn" };
+            constexpr WidgetId kEnhancedGrowth{ "enhancedIndustryGrowth" };
+            constexpr WidgetId kGrowthFactorDown{ "growthFactorDown" };
+            constexpr WidgetId kGrowthFactorUp{ "growthFactorUp" };
             constexpr WidgetId kExportPluginObjects{ "export_plugin_objects" };
         }
 
@@ -2586,7 +2593,12 @@ namespace OpenLoco::Ui::Windows::Options
             Widgets::Label({ 10, 226 }, { 200, 12 }, WindowColour::secondary, ContentAlign::left, StringIds::autosave_amount),
             Widgets::stepperWidgets(Widx::kAutosaveAmount, Widx::kAutosaveAmountDownBtn, Widx::kAutosaveAmountUpBtn, { 250, 226 }, { 156, 12 }, WindowColour::secondary, StringIds::empty),
 
-            Widgets::Checkbox(Widx::kExportPluginObjects, { 10, 241 }, { 400, 12 }, WindowColour::secondary, StringIds::export_plugin_objects, StringIds::export_plugin_objects_tip)
+            Widgets::Checkbox(Widx::kExportPluginObjects, { 10, 241 }, { 400, 12 }, WindowColour::secondary, StringIds::export_plugin_objects, StringIds::export_plugin_objects_tip),
+
+            Widgets::Checkbox(Widx::kEnhancedGrowth, { 10, 265 }, { 400, 32 }, WindowColour::secondary, StringIds::enhancedIndustryGrowth, StringIds::enhancedIndustryGrowthTip),
+            Widgets::Label({ 10, 314 }, { 200, 15 }, WindowColour::secondary, ContentAlign::left, StringIds::industryGrowthFactor),
+            Widgets::Button(Widx::kGrowthFactorDown, { 248, 300 }, { 46, 44 }, WindowColour::secondary, StringIds::stepper_minus),
+            Widgets::Button(Widx::kGrowthFactorUp, { 360, 300 }, { 46, 44 }, WindowColour::secondary, StringIds::stepper_plus)
 
         );
 
@@ -2644,6 +2656,19 @@ namespace OpenLoco::Ui::Windows::Options
                 self.activatedWidgets |= (1ULL << widx::export_plugin_objects);
             }
 
+            const auto& cfg = Config::get();
+            if (cfg.enhancedIndustryGrowth)
+            {
+                self.activatedWidgets |= 1ULL << widx::enhancedGrowth;
+            }
+            if (!cfg.enhancedIndustryGrowth || cfg.industryGrowthFactor <= Config::kMinIndustryGrowthFactor)
+            {
+                self.disabledWidgets |= 1ULL << widx::growthFactorDown;
+            }
+            if (!cfg.enhancedIndustryGrowth || cfg.industryGrowthFactor >= Config::kMaxIndustryGrowthFactor)
+            {
+                self.disabledWidgets |= 1ULL << widx::growthFactorUp;
+            }
             self.widgets[widx::export_plugin_objects].hidden = !ObjectManager::getCustomObjectsInIndexStatus();
         }
 
@@ -2681,6 +2706,10 @@ namespace OpenLoco::Ui::Windows::Options
                     break;
             }
             drawDropdownContent(self, drawingCtx, widx::autosave_frequency, stringId, freq);
+
+            FormatArguments growthArgs{};
+            growthArgs.push(Config::get().industryGrowthFactor);
+            Gfx::TextRenderer(drawingCtx).drawStringCentred({ 327, 316 }, Colour::black, StringIds::industryGrowthFactorValue, growthArgs);
 
             // Value for autosave amount
             auto scale = Config::get().autosaveAmount;
@@ -2810,6 +2839,22 @@ namespace OpenLoco::Ui::Windows::Options
                 case Widx::kDisableTownExpansion:
                     disableTownExpansionMouseUp(self);
                     break;
+
+                case Widx::kEnhancedGrowth:
+                    Config::get().enhancedIndustryGrowth ^= true;
+                    Config::write();
+                    self.invalidate();
+                    break;
+
+                case Widx::kGrowthFactorDown:
+                case Widx::kGrowthFactorUp:
+                {
+                    auto& factor = Config::get().industryGrowthFactor;
+                    factor = std::clamp(factor + (id == Widx::kGrowthFactorUp ? 1 : -1), Config::kMinIndustryGrowthFactor, Config::kMaxIndustryGrowthFactor);
+                    Config::write();
+                    self.invalidate();
+                    break;
+                }
 
                 case Widx::kExportPluginObjects:
                     exportPluginObjectsMouseUp(self);

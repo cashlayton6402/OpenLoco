@@ -245,10 +245,64 @@ namespace OpenLoco::Ios::Mods
         return entries;
     }
 
+    // SC5 files can be completed scenarios or editor landscapes. Walk the
+    // chunk boundaries before the checksum so a partial download is identifiable.
+    inline bool isEditorLandscape(std::span<const unsigned char> data)
+    {
+        require(data.size() >= 9, "Incomplete SC5. Download the full file and try again.");
+        data = data.first(data.size() - 4);
+        auto chunk = [&](bool expand) -> Bytes {
+            require(data.size() >= 5, "Incomplete SC5. Download the full file and try again.");
+            const auto encoding = data.front();
+            const auto size = number(data, 1);
+            require(encoding <= 3, "Invalid SC5 chunk encoding.");
+            require(size <= data.size() - 5, "Incomplete SC5. The file ends inside a data block. Download a fresh copy.");
+            const auto bytes = data.subspan(5, size);
+            data = data.subspan(5 + size);
+            return expand ? decode(bytes, encoding) : Bytes{};
+        };
+        const auto header = chunk(true);
+        require(header.size() == 32 && header[0] == 1 && number(header, 4) == 0x62262, "Not a supported Locomotion scenario.");
+        if (header[1] & 8)
+        {
+            chunk(false); // Optional save details
+        }
+        const auto options = chunk(true);
+        require(options.size() == 0x431A, "Invalid scenario options.");
+        const auto packed = number(header, 2, 2);
+        for (uint32_t i = 0; i < packed; ++i)
+        {
+            require(data.size() >= 16, "Incomplete SC5 object header.");
+            data = data.subspan(16);
+            chunk(false);
+        }
+        chunk(false); // Required objects
+        const auto state = chunk(true);
+        chunk(false); // Towns, industries and stations
+        chunk(false); // Animations and remaining state
+        if (number(state, 0x10) & 1)
+        {
+            chunk(false); // Saved terrain
+        }
+        require(data.empty(), "Unexpected data at the end of the SC5.");
+        return options.front() != 0xFF;
+    }
+
+    inline std::string scenarioFilename(const fs::path& name, size_t index)
+    {
+        // Keep the editor list readable while keeping paths portable and unique.
+        auto stem = name.stem().u8string();
+        std::erase_if(stem, [](unsigned char c) {
+            return !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == ' ');
+        });
+        return (stem.empty() ? "Map" : stem.substr(0, 72)) + " (" + std::to_string(index + 1) + ").sc5";
+    }
+
     struct Summary
     {
         size_t objects = 0;
         size_t scenarios = 0;
+        size_t landscapes = 0; // Subset of SC5 files still in the editor.
     };
 
     struct InstalledPack
@@ -377,7 +431,8 @@ namespace OpenLoco::Ios::Mods
                 const bool object = extension == ".dat";
                 require(entry.data.size() <= kFileLimit && names.insert(GameData::lower(entry.name.string())).second, "Oversized or duplicate mod file.");
                 // Use generated portable names; object identity lives in its header.
-                auto path = stage / (std::to_string(summary.objects + summary.scenarios) + extension);
+                const size_t index = summary.objects + summary.scenarios;
+                auto path = stage / (object ? std::to_string(index) + extension : scenarioFilename(entry.name, index));
                 if (object)
                 {
                     validateObject(entry.data);
@@ -392,17 +447,8 @@ namespace OpenLoco::Ios::Mods
                 }
                 else
                 {
+                    summary.landscapes += isEditorLandscape(entry.data);
                     GameData::validateScenario(path, cancelled);
-                    const auto bytes = std::span<const unsigned char>(entry.data);
-                    const auto firstLength = number(bytes, 1);
-                    require(firstLength <= bytes.size() - 9, "Invalid scenario header.");
-                    const auto header = decode(bytes.subspan(5, firstLength), bytes[0]);
-                    require(header.size() == 32 && header[0] == 1 && number(header, 4) == 0x62262, "Not a supported Locomotion scenario.");
-                    const size_t optionsStart = 5 + firstLength;
-                    const auto optionsLength = number(bytes, optionsStart + 1);
-                    require(optionsStart + 5 <= bytes.size() - 4 && optionsLength <= bytes.size() - 4 - optionsStart - 5, "Truncated scenario options.");
-                    const auto options = decode(bytes.subspan(optionsStart + 5, optionsLength), bytes[optionsStart]);
-                    require(options.size() == 0x431A, "Invalid scenario options.");
                     ++summary.scenarios;
                 }
             }

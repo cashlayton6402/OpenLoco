@@ -44,6 +44,7 @@
 #include <OpenLoco/Objects/TrackObject.h>
 #include <OpenLoco/Objects/VehicleObject.h>
 #include <OpenLoco/S5/S5.h>
+#include <OpenLoco/S5/S5Industry.h>
 #include <OpenLoco/Scenario/Scenario.h>
 #include <OpenLoco/Scenario/ScenarioManager.h>
 #include <OpenLoco/Scenario/ScenarioOptions.h>
@@ -2578,4 +2579,133 @@ void runDec18TouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* windo
     check(WindowManager::find(WindowType::town) != nullptr, "A map tap opens a building inspector with working Town navigation");
     touch.detach();
     WindowManager::closeAllFloatingWindows();
+}
+
+void runGrowthChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    Config::get().uiProfile = Config::UiProfile::mobile;
+    App::GameTouch touch;
+    touch.attach(window);
+    WindowManager::closeAllFloatingWindows();
+    Gui::applyUiProfile();
+    SceneManager::setPauseFlag(PauseFlags::player);
+    Windows::Options::open();
+    ticks(engine);
+    tap(engine, touch, WindowType::options, WidgetId("tab_miscellaneous"));
+    check(!Config::get().enhancedIndustryGrowth && Config::get().industryGrowthFactor == 11, "Growth is opt-in with an 11x default");
+    tap(engine, touch, WindowType::options, WidgetId("enhancedIndustryGrowth"));
+    tap(engine, touch, WindowType::options, WidgetId("growthFactorUp"));
+    Config::read();
+    check(Config::get().enhancedIndustryGrowth && Config::get().industryGrowthFactor == 12, "Growth preference reload");
+    tap(engine, touch, WindowType::options, WidgetId("growthFactorDown"));
+    check(Config::get().industryGrowthFactor == 11, "Reduce growth limit");
+    screenshot(user / "growth.png");
+    WindowManager::closeAllFloatingWindows();
+    auto* main = WindowManager::getMainWindow();
+    main->viewportZoomSet(ZoomLevel::full, false);
+    auto* vp = main->viewports[0];
+    const Point anchor{ 630, 180 };
+    const auto point = vp->windowToViewport(anchor);
+    main->viewportZoomContinuous(8.0f, anchor);
+    const auto after = vp->windowToViewport(anchor);
+    check(vp->smoothScale == 0.25f && after.x == point.x && after.y == point.y, "Pinch reaches 4x at fixed anchor");
+    ticks(engine);
+    screenshot(user / "close.png");
+    main->viewportZoomContinuous(0.01f, anchor);
+    check(vp->zoom == ZoomLevel::max && vp->smoothScale == 1.0f, "Zoom-out limit unchanged");
+    std::cout << "PASS mobile growth settings and zoom limits\n";
+
+    IndustryManager::setFlags(IndustryManager::getFlags() | IndustryManager::Flags::disallowIndustriesCloseDown);
+    for (auto& industry : IndustryManager::industries())
+    {
+        if (industry.getObject()->requiredCargoType[0] != 0xFF || !industry.getObject()->hasFlags(IndustryObjectFlags::canIncreaseProduction))
+        {
+            continue;
+        }
+        industry.under_construction = 0xFF;
+        industry.flags = IndustryFlags::none;
+        industry.productionRate = 255;
+
+        // Exercise every possible monthly roll, far enough from the cap and
+        // floor to observe the exact percentage step without rounding.
+        for (const auto [service, up, down] : { std::array{ 95, 15, 0 }, std::array{ 80, 10, 0 }, std::array{ 70, 6, 0 }, std::array{ 60, 3, 1 }, std::array{ 40, 0, 3 }, std::array{ 39, 0, 6 } })
+        {
+            int increases = 0;
+            int decreases = 0;
+            for (uint32_t roll = 0; roll < 100; ++roll)
+            {
+                // The first PRNG output rotates the first word right by three.
+                getGameState().rng = Core::Prng(roll << 3, 1234567);
+                industry.initialProductionTarget[0] = 50;
+                industry.dailyProductionTarget[0] = 100;
+                industry.recentService[0] = industry.recentService[1] = 0xFF;
+                industry.producedCargoQuantityMonthlyTotal[0] = 100;
+                industry.producedCargoQuantityDeliveredMonthlyTotal[0] = static_cast<uint16_t>(service);
+                industry.tickMonthly();
+                const int step = industry.dailyProductionTarget[0] - 100;
+                check(step == 0 || (step >= 5 && step <= 15) || (step <= -5 && step >= -10), "Monthly production step outside configured range");
+                increases += step > 0;
+                decreases += step < 0;
+            }
+            check(increases == up && decreases == (industry.getObject()->hasFlags(IndustryObjectFlags::canDecreaseProduction) ? down : 0), "Monthly service probabilities");
+        }
+        std::cout << "PASS all six service bands and monthly step sizes\n";
+        getGameState().rng = Core::Prng(0x1234ABCD, 0x92387);
+        industry.initialProductionTarget[0] = industry.dailyProductionTarget[0] = 10;
+        industry.recentService[0] = industry.recentService[1] = 0xFF;
+        for (int month = 0; month < 600; ++month)
+        {
+            const auto before = industry.dailyProductionTarget[0];
+            industry.producedCargoQuantityMonthlyTotal[0] = 100;
+            industry.producedCargoQuantityDeliveredMonthlyTotal[0] = 95;
+            industry.tickMonthly();
+            check(industry.dailyProductionTarget[0] >= before && industry.dailyProductionTarget[0] <= 100, "Stable service protects output");
+            if (before < 100 && industry.dailyProductionTarget[0] == 100)
+            {
+                std::cout << "CHECK 95% service reached 11x in month " << month + 1 << '\n';
+            }
+        }
+        check(industry.dailyProductionTarget[0] == 100, "Reach 11x cap");
+        auto legacy = S5::exportIndustry(industry);
+        legacy.growthSignature = 0;
+        const auto imported = S5::importIndustry(legacy);
+        check(imported.initialProductionTarget[0] == 100 && imported.recentService[0] == 0xFF, "Legacy save uses loaded target as baseline");
+        industry = S5::importIndustry(S5::exportIndustry(industry));
+        check(industry.initialProductionTarget[0] == 10 && industry.recentService[1] == 95, "Preserve growth baseline and service on reload");
+        industry.dailyProduction[0] = 99;
+        industry.outputBuffer[0] = 0;
+        for (int day = 0; day < 31; ++day)
+        {
+            industry.tickDaily();
+        }
+        check(industry.producedCargoQuantityMonthlyTotal[0] == 3069, "31 days at 11x output");
+        Config::get().industryGrowthFactor = 2;
+        industry.tickMonthly();
+        check(industry.dailyProductionTarget[0] == 19, "Lower cap without compounding");
+        industry.dailyProductionTarget[0] = 302;
+        industry.dailyProduction[0] = 300;
+        industry.tickDaily();
+        check(industry.producedCargoQuantityMonthlyTotal[0] == 300, "No daily truncation above 255");
+        industry.dailyProductionTarget[0] = 19;
+        industry.recentService[0] = industry.recentService[1] = 100;
+        industry.producedCargoQuantityMonthlyTotal[0] = 100;
+        industry.producedCargoQuantityDeliveredMonthlyTotal[0] = 20;
+        industry.tickMonthly();
+        check(industry.dailyProductionTarget[0] == 19 && industry.recentService[0] == 20 && industry.recentService[1] == 100, "Rolling service protects against a single poor month");
+        if (industry.getObject()->hasFlags(IndustryObjectFlags::canDecreaseProduction))
+        {
+            for (int month = 0; month < 600; ++month)
+            {
+                industry.producedCargoQuantityMonthlyTotal[0] = 100;
+                industry.producedCargoQuantityDeliveredMonthlyTotal[0] = 0;
+                industry.tickMonthly();
+            }
+            check(industry.dailyProductionTarget[0] == 10, "Unserved industry returns to its baseline");
+        }
+        std::cout << "PASS growth, save round trip and cargo accounting\n";
+        return;
+    }
+    check(false, "Missing growable industry fixture");
 }

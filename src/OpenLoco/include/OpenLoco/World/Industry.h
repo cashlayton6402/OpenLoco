@@ -71,6 +71,9 @@ namespace OpenLoco
         uint8_t producedCargoMonthlyHistory2[20 * 12];           // 0x29B
         int32_t history_min_production[2];                       // 0x38B
 
+        uint16_t initialProductionTarget[2];
+        uint8_t recentService[2]; // Most recent first, 0xFF for unavailable months.
+
         IndustryId id() const;
         const IndustryObject* getObject() const;
         bool empty() const;
