@@ -18,6 +18,7 @@
 #include <OpenLoco/Objects/VehicleObject.h>
 #include <OpenLoco/Platform/Platform.h>
 #include <OpenLoco/S5/S5.h>
+#include <OpenLoco/S5/S5Industry.h>
 #include <OpenLoco/Scenario/Scenario.h>
 #include <OpenLoco/Scenario/ScenarioManager.h>
 #include <OpenLoco/SceneManager.h>
@@ -50,6 +51,7 @@ void runMainMenuInputChecks(OpenLoco::App::EngineSession& engine, SDL_Window* wi
 void runTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 void runRemovalTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 void runGrowthChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
+void runEditingRoundChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 void runDec18TouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user);
 
 void runCloneTouchChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, OpenLoco::EntityId trainId, const fs::path& user);
@@ -150,6 +152,142 @@ static void runFreshLaunchChecks(OpenLoco::App::EngineSession& engine, SDL_Windo
     std::cout << "PASS editor recovery never bypasses the main menu\n";
 }
 
+// Exercise every producing industry type in the loaded object set, including
+// types without a placed instance. Original scenario and DAT files stay intact.
+static void checkSustainedIndustryGrowth()
+{
+    using namespace OpenLoco;
+    Config::get().enhancedIndustryGrowth = true;
+    IndustryManager::setFlags(IndustryManager::getFlags() | IndustryManager::Flags::disallowIndustriesCloseDown);
+    auto industries = IndustryManager::industries();
+    require(industries.begin() != industries.end(), "An industry fixture is available");
+    auto& industry = *industries.begin();
+    const auto original = industry;
+    int producers = 0, processors = 0;
+    for (uint8_t objectId = 0; objectId < ObjectManager::getMaxObjects(ObjectType::industry); ++objectId)
+    {
+        const auto* object = ObjectManager::get<IndustryObject>(objectId);
+        if (!object || !object->producesCargo())
+        {
+            continue;
+        }
+        const auto& header = ObjectManager::getHeader({ ObjectType::industry, objectId });
+        industry = original;
+        industry.objectId = objectId;
+        industry.under_construction = 0xFF;
+        industry.flags = IndustryFlags::none;
+        industry.productionRate = 255;
+        industry.recentService[0] = industry.recentService[1] = 0xFF;
+        bool independent = false;
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const auto& range = object->initialProductionRate[i];
+            const auto target = static_cast<uint16_t>(object->producedCargoType[i] == 0xFF ? 0 : (range.min + range.max) / 2);
+            industry.initialProductionTarget[i] = industry.dailyProductionTarget[i] = target;
+            industry.dailyProduction[i] = target * 255 / 256;
+            industry.outputBuffer[i] = industry.producedCargoQuantityMonthlyTotal[i] = industry.producedCargoQuantityDeliveredMonthlyTotal[i] = 0;
+            std::fill(std::begin(industry.producedCargoStatsStation[i]), std::end(industry.producedCargoStatsStation[i]), StationId::null);
+            independent |= target != 0;
+        }
+        std::fill(std::begin(industry.receivedCargoQuantityDailyTotal), std::end(industry.receivedCargoQuantityDailyTotal), 0);
+        const auto baseline = industry;
+        Config::get().industryGrowthFactor = 11;
+        int changes = 0;
+        for (int month = 0; month < 26 * 12; ++month)
+        {
+            // Exercise real daily output and low winter efficiency, without
+            // resetting the random stream or forcing a successful monthly roll.
+            industry.productionRate = object->farmNumFields && !object->hasFlags(IndustryObjectFlags::farmProductionIgnoresSnow) && month % 12 < 3 ? 128 : 255;
+            for (int day = 0; day < 30; ++day)
+            {
+                industry.tickDaily();
+            }
+            for (size_t i = 0; i < 2; ++i)
+            {
+                industry.producedCargoQuantityDeliveredMonthlyTotal[i] = industry.producedCargoQuantityMonthlyTotal[i] * 75 / 100;
+            }
+            const auto before0 = industry.dailyProductionTarget[0];
+            const auto before1 = industry.dailyProductionTarget[1];
+            industry.tickMonthly();
+            changes += before0 != industry.dailyProductionTarget[0] || before1 != industry.dailyProductionTarget[1];
+            if (month == 26 * 6 - 1)
+            {
+                industry = S5::importIndustry(S5::exportIndustry(industry));
+            }
+        }
+        std::cout << "CHECK sustained " << header.getName() << " baseline=" << baseline.dailyProductionTarget[0] << ',' << baseline.dailyProductionTarget[1]
+                  << " final=" << industry.dailyProductionTarget[0] << ',' << industry.dailyProductionTarget[1] << " changes=" << changes << '\n';
+        if (!independent)
+        {
+            require(changes == 0 && industry.dailyProductionTarget[0] == 0 && industry.dailyProductionTarget[1] == 0, "Processing industries keep their input requirements");
+            int inputs = 0;
+            for (size_t i = 0; i < 3; ++i)
+            {
+                if (object->requiredCargoType[i] != 0xFF)
+                {
+                    industry.receivedCargoQuantityDailyTotal[i] = 25;
+                    ++inputs;
+                }
+            }
+            industry.productionRate = 255;
+            const int expected = object->hasFlags(IndustryObjectFlags::requiresAllCargo) ? 25 : inputs * 25;
+            industry.tickDaily();
+            for (size_t i = 0; i < 2; ++i)
+            {
+                if (object->producedCargoType[i] != 0xFF)
+                {
+                    require(industry.producedCargoQuantityMonthlyTotal[i] + industry.outputBuffer[i] == expected, "Processing industries retain their normal conversion yield");
+                }
+            }
+            ++processors;
+            continue;
+        }
+        require(changes > 0, "Every independent producer grows during 26 years at 75% service");
+        for (size_t i = 0; i < 2; ++i)
+        {
+            if (baseline.initialProductionTarget[i])
+            {
+                require(industry.dailyProductionTarget[i] > baseline.dailyProductionTarget[i], "Each independent output grows");
+            }
+        }
+        // Lowering the modifier changes the ceiling; it must not disable growth.
+        Config::get().industryGrowthFactor = 2;
+        for (int month = 0; month < 600; ++month)
+        {
+            for (size_t i = 0; i < 2; ++i)
+            {
+                industry.producedCargoQuantityMonthlyTotal[i] = baseline.initialProductionTarget[i] ? 1000 : 0;
+                industry.producedCargoQuantityDeliveredMonthlyTotal[i] = 950;
+            }
+            industry.tickMonthly();
+        }
+        for (size_t i = 0; i < 2; ++i)
+        {
+            if (baseline.initialProductionTarget[i])
+            {
+                require(industry.dailyProductionTarget[i] * 255 / 256 == (baseline.initialProductionTarget[i] * 255 / 256) * 2, "Every independent output reaches the reduced 2x ceiling");
+            }
+        }
+        for (int month = 0; month < 600; ++month)
+        {
+            for (size_t i = 0; i < 2; ++i)
+            {
+                industry.producedCargoQuantityMonthlyTotal[i] = baseline.initialProductionTarget[i] ? 1000 : 0;
+                industry.producedCargoQuantityDeliveredMonthlyTotal[i] = 0;
+            }
+            industry.tickMonthly();
+        }
+        for (size_t i = 0; i < 2; ++i)
+        {
+            require(industry.dailyProductionTarget[i] == baseline.initialProductionTarget[i], "Unserved production returns to its baseline");
+        }
+        ++producers;
+    }
+    industry = original;
+    require(producers > 0, "Loaded independent producers are available");
+    std::cout << "PASS sustained industry growth for " << producers << " producing types and " << processors << " processing types\n";
+}
+
 // Run against a supplied SC5 with packed industry objects. Nothing is written
 // back to the scenario or DATs.
 static void checkModGrowth()
@@ -243,7 +381,7 @@ static void checkModGrowth()
 
 int main(int argc, char** argv)
 {
-    if (argc < 3 || argc > 5 || (argc == 5 && std::string_view(argv[4]) != "mod-growth"))
+    if (argc < 3 || argc > 5 || (argc == 5 && std::string_view(argv[4]) != "mod-growth" && std::string_view(argv[4]) != "growth-regression"))
     {
         return 2;
     }
@@ -369,6 +507,15 @@ int main(int argc, char** argv)
         require(OpenLoco::ScenarioManager::getScenarioTicks() > before, "Advance the actual world simulation");
         std::cout << "PASS real scenario gameplay, simulation ticks=" << OpenLoco::ScenarioManager::getScenarioTicks() << '\n';
         screenshot(fs::u8path(argv[1]) / "gameplay.png");
+        if ((argc == 4 && std::string_view(argv[3]) == "growth-regression") || (argc == 5 && std::string_view(argv[4]) == "growth-regression"))
+        {
+            checkSustainedIndustryGrowth();
+            std::cout << "PASS COMPLETE sustained growth probe\n";
+            engine.stop();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 0;
+        }
         if (customMap || (argc == 4 && std::string_view(argv[3]) == "growth"))
         {
             if (argc == 5)
@@ -407,6 +554,15 @@ int main(int argc, char** argv)
         {
             runTouchChecks(engine, window, fs::u8path(argv[1]));
             runRemovalTouchChecks(engine, window, fs::u8path(argv[1]) / "removal");
+        }
+        if (argc == 4 && std::string_view(argv[3]) == "editing")
+        {
+            runEditingRoundChecks(engine, window, storage);
+            std::cout << "PASS COMPLETE editing round probe\n";
+            engine.stop();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 0;
         }
         if (argc == 4 && std::string_view(argv[3]) == "dec18")
         {

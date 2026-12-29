@@ -63,6 +63,7 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         text_filename,
         ok_button,
         scrollview,
+        delete_button,
     };
 
     namespace Widx
@@ -77,6 +78,7 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         constexpr WidgetId kTextFilename{ "text_filename" };
         constexpr WidgetId kOkButton{ "ok_button" };
         constexpr WidgetId kScrollview{ "scrollview" };
+        constexpr WidgetId kDeleteButton{ "delete_button" };
     }
 
     static constexpr auto widgets = makeWidgets(
@@ -89,7 +91,8 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         Widgets::ImageButton(Widx::kHomeButton, { 473, 18 }, { 24, 24 }, WindowColour::secondary, ImageIds::construction_left_turnaround, StringIds::window_browse_home_folder_tooltip),
         Widgets::TextBox(Widx::kTextFilename, { 88, 348 }, { 408, 14 }, WindowColour::secondary),
         Widgets::Button(Widx::kOkButton, { 426, 364 }, { 70, 12 }, WindowColour::secondary, StringIds::label_button_ok),
-        Widgets::ScrollView(Widx::kScrollview, { 3, 45 }, { 494, 323 }, WindowColour::secondary, Scrollbars::vertical)
+        Widgets::ScrollView(Widx::kScrollview, { 3, 45 }, { 494, 323 }, WindowColour::secondary, Scrollbars::vertical),
+        Widgets::Button(Widx::kDeleteButton, { 8, 328 }, { 104, 44 }, WindowColour::secondary, StringIds::delete_file_button)
 
     );
 
@@ -167,6 +170,10 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         {
             window->setWidgets(widgets);
             window->callOnResize();
+            if (Ui::isTouchInputEnabled() && type == browse_type::load)
+            {
+                window->setSize({ 640, 480 });
+            }
             window->widgets[widx::caption].text = titleId;
             window->initScrollWidgets();
 
@@ -257,7 +264,31 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
                 window.invalidate();
                 break;
             case Widx::kOkButton:
-                processFileForLoadSave(window);
+                if (Ui::isTouchInputEnabled() && _type == browse_type::load)
+                {
+                    if (window.var_85A >= 0 && size_t(window.var_85A) < _files.size())
+                    {
+                        auto path = _files[window.var_85A];
+                        if (!fs::is_directory(path))
+                        {
+                            processFileForLoadSave(window, path);
+                        }
+                    }
+                }
+                else
+                {
+                    processFileForLoadSave(window);
+                }
+                break;
+            case Widx::kDeleteButton:
+                if (_fileType == BrowseFileType::savedGame && window.var_85A >= 0 && size_t(window.var_85A) < _files.size())
+                {
+                    auto path = _files[window.var_85A];
+                    if (!fs::is_directory(path))
+                    {
+                        processFileForDelete(window, path);
+                    }
+                }
                 break;
         }
     }
@@ -311,10 +342,15 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         {
             self.invalidate();
 
-            if (Ui::isTouchInputEnabled() && _type == browse_type::save)
+            if (Ui::isTouchInputEnabled())
             {
-                inputSession = Ui::TextInput::InputSession(Localisation::convertUnicodeToLoco(entry.stem().u8string()), 200);
-                Input::setFocus(self.type, self.number, widx::text_filename);
+                self.var_85A = static_cast<int16_t>(index);
+                loadFileDetails(self);
+                if (_type == browse_type::save)
+                {
+                    inputSession = Ui::TextInput::InputSession(Localisation::convertUnicodeToLoco(entry.stem().u8string()), 200);
+                    Input::setFocus(self.type, self.number, widx::text_filename);
+                }
                 return;
             }
             // Continue processing for load/save.
@@ -334,6 +370,10 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
     // 0x004464B1
     static void onScrollMouseOver(Window& self, [[maybe_unused]] int16_t x, int16_t y, [[maybe_unused]] uint8_t scrollIndex)
     {
+        if (Ui::isTouchInputEnabled())
+        {
+            return;
+        }
         if (WindowManager::getCurrentModalType() != WindowType::fileBrowserPrompt)
         {
             return;
@@ -366,6 +406,21 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
     // 0x00445C8F
     static void prepareDraw(Ui::Window& self)
     {
+        self.widgets[widx::delete_button].hidden = !Ui::isTouchInputEnabled() || _fileType != BrowseFileType::savedGame;
+        const bool selectedFile = self.var_85A >= 0 && size_t(self.var_85A) < _files.size() && !fs::is_directory(_files[self.var_85A]);
+        self.disabledWidgets &= ~(1ULL << widx::delete_button);
+        if (!selectedFile)
+        {
+            self.disabledWidgets |= 1ULL << widx::delete_button;
+        }
+        if (Ui::isTouchInputEnabled() && _type == browse_type::load)
+        {
+            self.disabledWidgets &= ~(1ULL << widx::ok_button);
+            if (!selectedFile)
+            {
+                self.disabledWidgets |= 1ULL << widx::ok_button;
+            }
+        }
         self.widgets[widx::frame].right = self.width - 1;
         self.widgets[widx::frame].bottom = self.height - 1;
 
@@ -394,7 +449,8 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         }
         else
         {
-            self.widgets[widx::ok_button].hidden = true;
+            self.widgets[widx::ok_button].hidden = !Ui::isTouchInputEnabled();
+            self.widgets[widx::ok_button].text = StringIds::touch_load_file;
             self.widgets[widx::text_filename].hidden = true;
 
             self.widgets[widx::scrollview].bottom = self.height - 4;
@@ -481,7 +537,7 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
 
                 auto width = window.width - widget.right - 8;
                 auto x = widget.right + 3;
-                auto y = 45;
+                auto y = Ui::isTouchInputEnabled() && _type == browse_type::load ? 100 : 45;
 
                 auto nameBuffer = selectedFile.stem().u8string();
                 nameBuffer = Localisation::convertUnicodeToLoco(nameBuffer);
@@ -1045,13 +1101,18 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
     // 0x004466CA
     static void processFileForDelete(Window& self, fs::path& entry)
     {
-        // Create full path to target file.
-        fs::path path = _currentDirectory / entry.stem();
-        path += getExtensionFromFileType(_fileType);
+        // Delete exactly the listed file, preserving its extension/case. Never
+        // permit this control to remove a folder or an imported scenario pack.
+        const fs::path path = entry;
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec) || path.parent_path() / "" != _currentDirectory / "")
+        {
+            return;
+        }
 
         // Copy directory and filename to buffer.
         char* buffer_2039 = StringManager::getBufferString(StringIds::buffer_2039);
-        auto filenameUtf8 = path.stem().make_preferred().u8string();
+        auto filenameUtf8 = path.stem().u8string();
         auto filenameLoco = Localisation::convertUnicodeToLoco(filenameUtf8);
         strncpy(&buffer_2039[0], filenameLoco.c_str(), 512);
 
@@ -1059,17 +1120,24 @@ namespace OpenLoco::Ui::Windows::PromptBrowse
         args.push(StringIds::buffer_2039);
 
         // Ask for confirmation to delete the file.
-        auto titleId = self.widgets[widx::caption].text;
+        auto titleId = _fileType == BrowseFileType::savedGame ? StringIds::delete_file_button : self.widgets[widx::caption].text;
         if (!Windows::PromptOkCancel::open(titleId, StringIds::delete_file_prompt, args, StringIds::delete_file_button))
         {
             return;
         }
 
         // Actually remove the file..!
-        fs::remove(path);
+        if (!fs::remove(path, ec) || ec)
+        {
+            Error::open(StringIds::touch_delete_file_failed);
+            return;
+        }
 
         // Refresh window
         refreshDirectoryList();
+        self.var_85A = -1;
+        freeFileDetails();
+        self.initScrollWidgets();
         self.invalidate();
     }
 

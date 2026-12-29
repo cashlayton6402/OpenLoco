@@ -88,6 +88,7 @@
 
 #include <OpenLoco/Math/Trigonometry.hpp>
 #include <OpenLoco/Utility/LookupTable.hpp>
+#include <OpenLoco/Utility/String.hpp>
 #include <sfl/static_vector.hpp>
 #include <sstream>
 
@@ -149,6 +150,57 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 return nullptr;
             }
             return veh;
+        }
+
+        static bool sellWithConfirmation(EntityId id)
+        {
+            auto* part = EntityManager::get<Vehicles::VehicleBase>(id);
+            if (!part)
+            {
+                return false;
+            }
+            auto* head = EntityManager::get<Vehicles::VehicleHead>(part->getHead());
+            if (!head || head->owner != CompanyManager::getControllingId())
+            {
+                return false;
+            }
+            const bool wholeVehicle = id == head->id;
+            const auto headId = head->id;
+            GameCommands::setErrorTitle(StringIds::cant_sell_vehicle);
+            GameCommands::VehicleSellArgs sale{};
+            sale.car = id;
+            const auto quote = GameCommands::doCommand(sale, GameCommands::Flags::noErrorWindow);
+            if (quote == GameCommands::kFailure)
+            {
+                Error::open(StringIds::cant_sell_vehicle, GameCommands::getErrorText());
+                return false;
+            }
+            char name[256];
+            FormatArguments nameArgs{};
+            if (wholeVehicle)
+            {
+                nameArgs.push(head->ordinalNumber);
+                StringManager::formatString(name, head->name, nameArgs);
+            }
+            else
+            {
+                const auto* model = ObjectManager::get<VehicleObject>(part->asVehicleBogie()->objectId);
+                StringManager::formatString(name, model->name, nameArgs);
+            }
+            Utility::strlcpy(StringManager::getBufferString(StringIds::buffer_2040), name, 256);
+            FormatArguments args{};
+            args.push(StringIds::buffer_2040);
+            args.push<currency32_t>(-static_cast<currency32_t>(quote));
+            if (!PromptOkCancel::open(StringIds::touch_sell_vehicle_title, wholeVehicle ? StringIds::touch_sell_vehicle_price : StringIds::touch_sell_component_price, args, StringIds::touch_sell_vehicle_title))
+            {
+                return false;
+            }
+            part = EntityManager::get<Vehicles::VehicleBase>(id);
+            if (!part || part->getHead() != headId)
+            {
+                return false;
+            }
+            return GameCommands::doCommand(sale, GameCommands::Flags::apply) != GameCommands::kFailure;
         }
 
         static bool needsComponentChangeConfirm(EntityId id, const bool checkKeepCargoCheat)
@@ -1255,6 +1307,52 @@ namespace OpenLoco::Ui::Windows::Vehicle
         // 0x004B3823
         static void onMouseUp(Window& self, WidgetIndex_t widgetIndex, const WidgetId id)
         {
+            if (Ui::isMobileUi() && id == Widx::kBuildNew)
+            {
+                BuildVehicle::openByVehicleId(EntityId(self.number));
+                return;
+            }
+            if (id == WidgetId("clone_vehicle"))
+            {
+                cloneVehicle(self);
+                return;
+            }
+            if (id == WidgetId("move_unit_up") || id == WidgetId("move_unit_down"))
+            {
+                auto* head = Common::getVehicle(self);
+                if (!head || self.selectedVehicleComponent == EntityId::null)
+                {
+                    return;
+                }
+                std::vector<EntityId> cars;
+                for (const auto& car : Vehicles::Vehicle(*head).cars)
+                {
+                    cars.push_back(car.front->id);
+                }
+                auto it = std::find(cars.begin(), cars.end(), self.selectedVehicleComponent);
+                if (it == cars.end())
+                {
+                    return;
+                }
+                GameCommands::VehicleRearrangeArgs move{};
+                move.source = *it;
+                if (id == WidgetId("move_unit_up") && it != cars.begin())
+                {
+                    move.dest = *std::prev(it);
+                }
+                else if (id == WidgetId("move_unit_down") && std::next(it) != cars.end())
+                {
+                    move.dest = std::next(it, 2) == cars.end() ? Vehicles::Vehicle(*head).tail->id : *std::next(it, 2);
+                }
+                else
+                {
+                    return;
+                }
+                GameCommands::setErrorTitle(StringIds::cant_move_vehicle);
+                GameCommands::doCommand(move, GameCommands::Flags::apply);
+                self.invalidate();
+                return;
+            }
             switch (id)
             {
                 case Common::Widx::kCloseButton:
@@ -1280,28 +1378,23 @@ namespace OpenLoco::Ui::Windows::Vehicle
                     {
                         break;
                     }
-                    FormatArguments args{};
-                    args.skip(10);
-                    args.push(head->name);
-                    args.push(head->ordinalNumber);
-                    GameCommands::setErrorTitle(StringIds::cant_sell_string_id);
-
-                    GameCommands::VehicleSellArgs gcArgs{};
-                    gcArgs.car = Ui::isMobileUi() && self.selectedVehicleComponent != EntityId::null ? self.selectedVehicleComponent : head->id;
-                    if (gcArgs.car != head->id)
+                    const auto target = Ui::isMobileUi() && self.selectedVehicleComponent != EntityId::null ? self.selectedVehicleComponent : head->id;
+                    const auto* part = EntityManager::get<Vehicles::VehicleBase>(target);
+                    if (!part || part->getHead() != head->id)
                     {
-                        const auto* part = EntityManager::get<Vehicles::VehicleBase>(gcArgs.car);
-                        if (!part || part->head != head->id)
-                        {
-                            self.selectedVehicleComponent = EntityId::null;
-                            break;
-                        }
+                        self.selectedVehicleComponent = EntityId::null;
+                        break;
                     }
                     const auto number = self.number;
-                    GameCommands::doCommand(gcArgs, GameCommands::Flags::apply);
-                    if (auto* window = WindowManager::find(WindowType::vehicle, number))
+                    if (Common::sellWithConfirmation(target))
                     {
-                        window->selectedVehicleComponent = EntityId::null;
+                        if (auto* window = WindowManager::find(WindowType::vehicle, number))
+                        {
+                            window->selectedVehicleComponent = EntityId::null;
+                            window->rowHover = -1;
+                            window->initScrollWidgets();
+                            window->invalidate();
+                        }
                     }
                     break;
                 }
@@ -1325,6 +1418,10 @@ namespace OpenLoco::Ui::Windows::Vehicle
         {
             if (id == Widx::kBuildNew)
             {
+                if (Ui::isMobileUi())
+                {
+                    return;
+                }
                 Dropdown::add(0, StringIds::dropdown_stringid, StringIds::dropdown_modify_vehicle);
                 Dropdown::add(1, StringIds::dropdown_stringid, StringIds::dropdown_clone_vehicle);
 
@@ -1737,6 +1834,16 @@ namespace OpenLoco::Ui::Windows::Vehicle
                 return;
             }
 
+            if (Ui::isMobileUi())
+            {
+                const auto* selected = EntityManager::get<Vehicles::VehicleBogie>(self.selectedVehicleComponent);
+                if (!selected || selected->head != head->id)
+                {
+                    self.selectedVehicleComponent = EntityId::null;
+                }
+                self.rowHover = enumValue(self.selectedVehicleComponent);
+            }
+
             // Set title.
             {
                 auto args = FormatArguments(self.widgets[Common::widx::caption].textArgs);
@@ -1987,10 +2094,10 @@ namespace OpenLoco::Ui::Windows::Vehicle
             Vehicles::Vehicle train{ *head };
             if (Ui::isMobileUi())
             {
-                const auto* shop = WindowManager::find(WindowType::buildVehicle);
-                if (shop && shop->mobileLinkedVehicle == self.number)
+                if (drawingCtx.pushClip(Ui::Rect(68, 92, self.width - 80, 48)))
                 {
-                    drawTrainInline(drawingCtx, train, { 72, 112 });
+                    drawTrainInline(drawingCtx, train, { 4, 18 });
+                    drawingCtx.popClip();
                 }
             }
 
@@ -2234,14 +2341,7 @@ namespace OpenLoco::Ui::Windows::Vehicle
             {
                 case widx::remove:
                 {
-                    GameCommands::VehicleSellArgs gcArgs{};
-                    gcArgs.car = DragVehiclePart::getDragCarComponent()->id;
-
-                    if (Common::confirmComponentChange(gcArgs.car, StringIds::confirm_vehicle_component_sell_cargo_warning_title, StringIds::confirm_vehicle_component_sell_cargo_warning_message, StringIds::confirm_vehicle_component_sell_cargo_warning_confirm))
-                    {
-                        GameCommands::setErrorTitle(StringIds::cant_sell_vehicle);
-                        GameCommands::doCommand(gcArgs, GameCommands::Flags::apply);
-                    }
+                    Common::sellWithConfirmation(DragVehiclePart::getDragCarComponent()->id);
 
                     break;
                 }
@@ -5351,14 +5451,18 @@ namespace OpenLoco::Ui::Windows::Vehicle
             }
             Vehicles::Vehicle train(*head);
 
+            if (y < 0)
+            {
+                return {};
+            }
             auto heightOffset = y;
             for (auto& car : train.cars)
             {
-                heightOffset -= self.rowHeight;
-                if (heightOffset <= 0)
+                if (heightOffset < self.rowHeight)
                 {
                     return { car };
                 }
+                heightOffset -= self.rowHeight;
             }
             return {};
         }

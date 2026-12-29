@@ -54,6 +54,16 @@ namespace OpenLoco::Ui::MobileLayout
         MobileTheme::text(ctx, { 6, widget.height() / 2 - 12 }, widget.width() - 12, widget.text, FormatArgumentsView(widget.textArgs));
     }
 
+    static void drawTouchMoveUnit(Gfx::DrawingContext& ctx, const Widget& widget, const WidgetState& state)
+    {
+        auto face = widget;
+        face.left = face.top = 0;
+        face.right = widget.width() - 1;
+        face.bottom = widget.height() - 1;
+        MobileTheme::button(ctx, face, state.activated, state.disabled);
+        MobileTheme::verticalArrow(ctx, { widget.width() / 2, widget.height() / 2 }, widget.id == WidgetId("move_unit_up"), state.disabled ? Colour::grey : Colour::yellow);
+    }
+
     static void drawTouchClose(Gfx::DrawingContext& ctx, const Widget& widget, const WidgetState& state)
     {
         auto face = widget;
@@ -283,8 +293,8 @@ namespace OpenLoco::Ui::MobileLayout
             if (shopping)
             {
                 w.width = std::min<int>(900, Ui::width() - 104);
-                w.height = 268;
-                w.y = Ui::height() - 298;
+                w.height = std::min(336, Ui::height() - 368);
+                w.y = Ui::height() - w.height - 30;
             }
             w.rowHeight = std::max<int>(44, w.rowHeight);
             w.flags |= WindowFlags::transparent | WindowFlags::noBackground;
@@ -402,28 +412,65 @@ namespace OpenLoco::Ui::MobileLayout
         }
         if (Ui::isMobileUi() && w.type == WindowType::vehicle && w.currentTab == 1)
         {
-            const WidgetId id("replace_vehicle");
-            auto it = std::find_if(w.widgets.begin(), w.widgets.end(), [&](const auto& widget) { return widget.id == id; });
-            if (it == w.widgets.end())
-            {
-                w.widgets.push_back(Widgets::Button(id, { 0, 0 }, { 128, 40 }, WindowColour::secondary, StringIds::touch_replace_vehicle));
-                it = std::prev(w.widgets.end());
-            }
-            put(*it, w.width - 180, 0, 128, 40);
-            it->events.draw = &drawTouchTextButton;
             const auto* head = EntityManager::get<Vehicles::VehicleHead>(EntityId(w.number));
-            const auto index = std::distance(w.widgets.begin(), it);
-            w.disabledWidgets &= ~(1ULL << index);
-            if (!head || head->owner != CompanyManager::getControllingId()
-                || ((head->mode == TransportMode::rail || head->mode == TransportMode::road) && w.selectedVehicleComponent == EntityId::null))
-            {
-                w.disabledWidgets |= 1ULL << index;
-            }
+            const bool owned = head && head->owner == CompanyManager::getControllingId();
+            const bool land = head && (head->mode == TransportMode::rail || head->mode == TransportMode::road);
+            auto control = [&](WidgetId id, int x, int width, StringId label, bool disabled) {
+                auto it = std::find_if(w.widgets.begin(), w.widgets.end(), [&](const auto& widget) { return widget.id == id; });
+                if (it == w.widgets.end())
+                {
+                    w.widgets.push_back(Widgets::Button(id, { 0, 0 }, { width, 44 }, WindowColour::secondary, label));
+                    it = std::prev(w.widgets.end());
+                }
+                put(*it, x, 44, width, 44);
+                it->text = label;
+                it->hidden = !owned;
+                it->events.draw = &drawTouchTextButton;
+                const auto index = std::distance(w.widgets.begin(), it);
+                w.disabledWidgets &= ~(1ULL << index);
+                if (disabled)
+                {
+                    w.disabledWidgets |= 1ULL << index;
+                }
+            };
+            control(WidgetId("buildNew"), 68, 128, StringIds::touch_add_vehicle, !land);
+            control(WidgetId("replace_vehicle"), 202, 128, StringIds::touch_replace_vehicle, land && w.selectedVehicleComponent == EntityId::null);
+            control(WidgetId("remove"), 336, 128, w.selectedVehicleComponent == EntityId::null ? StringIds::touch_sell_vehicle_title : StringIds::touch_sell_selected, false);
+            control(WidgetId("clone_vehicle"), 470, 128, StringIds::touch_clone_vehicle, false);
+            control(WidgetId("move_unit_up"), 604, 44, StringIds::touch_move_unit_up, !land || w.selectedVehicleComponent == EntityId::null);
+            control(WidgetId("move_unit_down"), 654, 44, StringIds::touch_move_unit_down, !land || w.selectedVehicleComponent == EntityId::null);
             for (auto& widget : w.widgets)
             {
-                if (widget.type == WidgetType::caption)
+                if (widget.id == WidgetId("move_unit_up") || widget.id == WidgetId("move_unit_down"))
                 {
-                    widget.right = w.width - 184;
+                    widget.events.draw = &drawTouchMoveUnit;
+                    widget.tooltip = widget.id == WidgetId("move_unit_up") ? StringIds::touch_move_unit_up : StringIds::touch_move_unit_down;
+                }
+                else if (widget.id == WidgetId("pickup"))
+                {
+                    put(widget, w.width - 128, 44, 56, 44);
+                }
+                else if (widget.id == WidgetId("paintBrush"))
+                {
+                    put(widget, w.width - 64, 44, 56, 44);
+                }
+                else if (widget.id == WidgetId("carList"))
+                {
+                    put(widget, 68, 142, w.width - 80, w.height - 246);
+                    widget.hidden = false;
+                }
+                else if (widget.type == WidgetType::caption)
+                {
+                    widget.right = w.width - 52;
+                }
+                else if (widget.id == WidgetId("paintColourPrimary") || widget.id == WidgetId("paintColourSecondary"))
+                {
+                    put(widget, widget.id == WidgetId("paintColourPrimary") ? w.width - 108 : w.width - 56, w.height - 96, 44, 44);
+                }
+                else if (widget.type == WidgetType::tab)
+                {
+                    const auto index = &widget - w.widgets.data();
+                    put(widget, 0, 32 + static_cast<int>(index - 4) * 60, 56, 56);
                 }
             }
         }
@@ -618,6 +665,11 @@ namespace OpenLoco::Ui::MobileLayout
                 else if (widget.id == WidgetId("text_filename"))
                 {
                     put(widget, 88, w.height - 104, w.width - 96, 44);
+                }
+                else if (widget.id == WidgetId("delete_button"))
+                {
+                    put(widget, 8, w.height - 52, 104, 44);
+                    widget.events.draw = &drawTouchTextButton;
                 }
                 else if (widget.id == WidgetId("scrollview"))
                 {

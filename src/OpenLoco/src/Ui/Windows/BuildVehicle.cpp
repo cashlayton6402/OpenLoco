@@ -41,6 +41,7 @@
 #include "Ui/Widgets/TextBoxWidget.h"
 #include "Ui/WindowManager.h"
 #include "Vehicles/Vehicle.h"
+#include "Vehicles/VehicleBogie.h"
 #include "Vehicles/VehicleDraw.h"
 #include "Vehicles/VehicleHead.h"
 #include "Vehicles/VehicleReplacement.h"
@@ -504,6 +505,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
         window->callOnMouseUp(widgetIndex, window->widgets[widgetIndex].id);
         if (Ui::isMobileUi() && !isTabId)
         {
+            window->mobileLinkedVehicle = vehicleId;
             _buildTargetVehicle = vehicleId;
             sub_4B92A5(*window);
         }
@@ -534,7 +536,12 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 }
             }
         }
-        return open(enumValue(vehicleType), true);
+        auto* window = open(enumValue(vehicleType), true);
+        if (Ui::isMobileUi() && window)
+        {
+            window->mobileLinkedVehicle = 0xFFFF;
+        }
+        return window;
     }
 
     Window* openReplacement(EntityId vehicleId, EntityId componentId)
@@ -860,6 +867,12 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
         if (_buildTargetVehicle != -1)
         {
             veh = EntityManager::get<Vehicles::VehicleBase>(EntityId(_buildTargetVehicle));
+            if (Ui::isMobileUi() && !veh)
+            {
+                _buildTargetVehicle = -1;
+                window.mobileLinkedVehicle = 0xFFFF;
+                _replacement.reset();
+            }
         }
 
         generateBuildableVehiclesArray(vehicleType, trackType, veh);
@@ -957,6 +970,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 }
 
                 auto newTab = widgetIndex - widx::tab_build_new_trains;
+                const bool keepTarget = Ui::isMobileUi() && newTab == window.currentTab;
                 if (_replacement && newTab != window.currentTab)
                 {
                     _replacement.reset();
@@ -983,7 +997,11 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
                 window.setWidgets(_widgets);
                 setDisabledTransportTabs(window);
                 window.invalidate();
-                _buildTargetVehicle = -1;
+                if (!keepTarget)
+                {
+                    _buildTargetVehicle = -1;
+                    window.mobileLinkedVehicle = 0xFFFF;
+                }
                 setTrackTypeTabs(window);
                 resetTrackTypeTabSelection(window);
                 window.rowCount = 0;
@@ -1014,7 +1032,10 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
 
                 window.currentSecondaryTab = tab;
                 setTopToolbarLastTrack(_trackTypesForTab[tab] & ~(1 << 7), _trackTypesForTab[tab] & (1 << 7));
-                _buildTargetVehicle = -1;
+                if (!Ui::isMobileUi())
+                {
+                    _buildTargetVehicle = -1;
+                }
                 window.rowCount = 0;
                 window.rowHover = -1;
                 sub_4B92A5(window);
@@ -1266,7 +1287,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
     {
         if (Ui::isMobileUi())
         {
-            const Ui::Size size{ static_cast<uint16_t>(std::clamp<int>(Ui::width() - 172, 500, 848)), static_cast<uint16_t>(WindowManager::find(WindowType::vehicle) ? std::max(260, Ui::height() - 368) : std::min(560, Ui::height() - 200)) };
+            const Ui::Size size{ static_cast<uint16_t>(std::clamp<int>(Ui::width() - 172, 500, 848)), static_cast<uint16_t>(WindowManager::find(WindowType::vehicle) ? std::max(260, Ui::height() - 444) : std::min(560, Ui::height() - 200)) };
             window.setSizeBounds(size, size);
             window.x = 80;
             window.y = 64;
@@ -1376,12 +1397,37 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             {
                 return;
             }
+            std::vector<EntityId> previousUnits;
+            for (const auto& car : Vehicles::Vehicle(*EntityManager::get<Vehicles::VehicleHead>(request.head)).cars)
+            {
+                previousUnits.push_back(car.front->id);
+            }
+            const auto shopNumber = window.number;
             const auto result = Vehicles::replaceVehicle(request);
             if (result != EntityId::null)
             {
                 _replacement.reset();
-                WindowManager::close(WindowType::buildVehicle);
-                Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(result));
+                _buildTargetVehicle = enumValue(result);
+                if (auto* shop = WindowManager::find(WindowType::buildVehicle, shopNumber))
+                {
+                    shop->mobileLinkedVehicle = enumValue(result);
+                }
+                auto* details = Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(result));
+                if (details)
+                {
+                    for (const auto& car : Vehicles::Vehicle(*EntityManager::get<Vehicles::VehicleHead>(result)).cars)
+                    {
+                        if (std::find(previousUnits.begin(), previousUnits.end(), car.front->id) == previousUnits.end())
+                        {
+                            details->selectedVehicleComponent = car.front->id;
+                            break;
+                        }
+                    }
+                }
+                if (auto* shop = WindowManager::find(WindowType::buildVehicle, shopNumber))
+                {
+                    sub_4B92A5(*shop);
+                }
             }
             return;
         }
@@ -1420,9 +1466,15 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
             // survives without an editing window underneath it.
             _buildTargetVehicle = enumValue(vehicleId);
             window.mobileLinkedVehicle = enumValue(vehicleId);
-            auto* details = Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(vehicleId));
+            auto* details = WindowManager::find(WindowType::vehicle, enumValue(vehicleId));
+            if (!details || details->currentTab != 1)
+            {
+                details = Vehicle::Details::open(EntityManager::get<Vehicles::VehicleBase>(vehicleId));
+            }
             if (details)
             {
+                details->callPrepareDraw();
+                details->initScrollWidgets();
                 details->invalidate();
             }
         }
@@ -1545,7 +1597,7 @@ namespace OpenLoco::Ui::Windows::BuildVehicle
 
         if (Ui::isMobileUi())
         {
-            window.height = WindowManager::find(WindowType::vehicle) ? std::max(260, Ui::height() - 368) : std::min(560, Ui::height() - 200);
+            window.height = WindowManager::find(WindowType::vehicle) ? std::max(260, Ui::height() - 444) : std::min(560, Ui::height() - 200);
             window.y = 64;
         }
         auto width = window.width;

@@ -278,7 +278,7 @@ namespace OpenLoco
 
     // Chances are monthly percentages. A single roll keeps growth and decline
     // mutually exclusive and both cargo outputs take the same percentage step.
-    static int productionChangePercent(int service, IndustryObjectFlags growthFlags)
+    static int productionChangePercent(int service)
     {
         struct Band
         {
@@ -296,11 +296,11 @@ namespace OpenLoco
         };
         const auto& band = *std::ranges::find_if(bands, [service](const Band& b) { return service >= b.minimumService; });
         const int roll = gPrng1().randNext(99);
-        if (roll < band.up && (growthFlags & IndustryObjectFlags::canIncreaseProduction) != IndustryObjectFlags::none)
+        if (roll < band.up)
         {
             return gPrng1().randNext(5, 15);
         }
-        if (roll >= band.up && roll < band.up + band.down && (growthFlags & IndustryObjectFlags::canDecreaseProduction) != IndustryObjectFlags::none)
+        if (roll >= band.up && roll < band.up + band.down)
         {
             return -gPrng1().randNext(5, 10);
         }
@@ -336,19 +336,10 @@ namespace OpenLoco
         }
         history[1] = history[0];
         history[0] = service;
-        // Some DAT authors omit the classic random production flags. Use
-        // the same enhanced rules for standalone and scenario-packed mods.
-        constexpr auto both = IndustryObjectFlags::canIncreaseProduction | IndustryObjectFlags::canDecreaseProduction;
-        auto growthFlags = object.flags & both;
-        if (growthFlags != both && !ObjectManager::getHeader({ ObjectType::industry, industry.objectId }).isVanilla())
-        {
-            growthFlags = both;
-        }
-        if (growthFlags == IndustryObjectFlags::none)
-        {
-            return false;
-        }
-        const int percent = produced != 0 ? productionChangePercent(total / months, growthFlags) : 0;
+        // Enhanced growth applies to every independent output. The classic
+        // production-change flags are absent on stock farms and forests as
+        // well as some mods, and must not disable this opt-in growth system.
+        const int percent = produced != 0 ? productionChangePercent(total / months) : 0;
         bool increased = false;
         bool decreased = false;
         for (size_t i = 0; i < 2; ++i)

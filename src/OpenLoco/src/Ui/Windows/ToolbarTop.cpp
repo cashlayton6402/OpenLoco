@@ -836,51 +836,51 @@ namespace OpenLoco::Ui::Windows::ToolbarTop
 
         if (itemIndex == 0)
         {
-            viewport->flags ^= ViewportFlags::underground_view;
+            viewport->toggleVisibility(ViewportFlags::underground_view);
         }
         else if (itemIndex == 1)
         {
-            viewport->flags ^= ViewportFlags::seeThroughTracks;
+            viewport->toggleVisibility(ViewportFlags::seeThroughTracks);
         }
         else if (itemIndex == 2)
         {
-            viewport->flags ^= ViewportFlags::seeThroughRoads;
+            viewport->toggleVisibility(ViewportFlags::seeThroughRoads);
         }
         else if (itemIndex == 3)
         {
-            viewport->flags ^= ViewportFlags::seeThroughTrees;
+            viewport->toggleVisibility(ViewportFlags::seeThroughTrees);
         }
         else if (itemIndex == 4)
         {
-            viewport->flags ^= ViewportFlags::seeThroughBuildings;
+            viewport->toggleVisibility(ViewportFlags::seeThroughBuildings);
         }
         else if (itemIndex == 5)
         {
-            viewport->flags ^= ViewportFlags::seeThroughScenery;
+            viewport->toggleVisibility(ViewportFlags::seeThroughScenery);
         }
         else if (itemIndex == 6)
         {
-            viewport->flags ^= ViewportFlags::seeThroughBridges;
+            viewport->toggleVisibility(ViewportFlags::seeThroughBridges);
         }
         else if (itemIndex == 8)
         {
-            viewport->flags ^= ViewportFlags::height_marks_on_land;
+            viewport->toggleVisibility(ViewportFlags::height_marks_on_land);
         }
         else if (itemIndex == 9)
         {
-            viewport->flags ^= ViewportFlags::height_marks_on_tracks_roads;
+            viewport->toggleVisibility(ViewportFlags::height_marks_on_tracks_roads);
         }
         else if (itemIndex == 10)
         {
-            viewport->flags ^= ViewportFlags::one_way_direction_arrows;
+            viewport->toggleVisibility(ViewportFlags::one_way_direction_arrows);
         }
         else if (itemIndex == 12)
         {
-            viewport->flags ^= ViewportFlags::hideTownNames;
+            viewport->toggleVisibility(ViewportFlags::hideTownNames);
         }
         else if (itemIndex == 13)
         {
-            viewport->flags ^= ViewportFlags::hideStationNames;
+            viewport->toggleVisibility(ViewportFlags::hideStationNames);
         }
 
         mainWindow->invalidate();

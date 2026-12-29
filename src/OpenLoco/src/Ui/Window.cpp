@@ -579,7 +579,7 @@ namespace OpenLoco::Ui
                 this->invalidate();
             }
 
-            viewport->flags |= ViewportFlags::underground_view;
+            viewport->setTemporaryVisibility(ViewportFlags::underground_view);
         }
         else
         {
@@ -588,7 +588,7 @@ namespace OpenLoco::Ui
                 this->invalidate();
             }
 
-            viewport->flags &= ~ViewportFlags::underground_view;
+            viewport->clearTemporaryVisibility(ViewportFlags::underground_view);
         }
 
         auto pos = gameToScreen(loc, WindowManager::getCurrentRotation());

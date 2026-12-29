@@ -184,7 +184,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::underground_view;
+        viewport->toggleVisibility(ViewportFlags::underground_view);
         window->invalidate();
     }
 
@@ -197,7 +197,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::seeThroughBuildings;
+        viewport->toggleVisibility(ViewportFlags::seeThroughBuildings);
         window->invalidate();
     }
 
@@ -210,7 +210,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::seeThroughBridges;
+        viewport->toggleVisibility(ViewportFlags::seeThroughBridges);
         window->invalidate();
     }
 
@@ -223,7 +223,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::seeThroughRoads;
+        viewport->toggleVisibility(ViewportFlags::seeThroughRoads);
         window->invalidate();
     }
 
@@ -237,7 +237,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::seeThroughScenery;
+        viewport->toggleVisibility(ViewportFlags::seeThroughScenery);
         window->invalidate();
     }
 
@@ -251,7 +251,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::seeThroughTracks;
+        viewport->toggleVisibility(ViewportFlags::seeThroughTracks);
         window->invalidate();
     }
 
@@ -264,7 +264,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::seeThroughTrees;
+        viewport->toggleVisibility(ViewportFlags::seeThroughTrees);
         window->invalidate();
     }
 
@@ -278,7 +278,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::height_marks_on_land;
+        viewport->toggleVisibility(ViewportFlags::height_marks_on_land);
         window->invalidate();
     }
 
@@ -292,7 +292,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::height_marks_on_tracks_roads;
+        viewport->toggleVisibility(ViewportFlags::height_marks_on_tracks_roads);
         window->invalidate();
     }
 
@@ -306,7 +306,7 @@ namespace OpenLoco::Input::Shortcuts
         }
 
         auto viewport = WindowManager::getMainWindow()->viewports[0];
-        viewport->flags ^= ViewportFlags::one_way_direction_arrows;
+        viewport->toggleVisibility(ViewportFlags::one_way_direction_arrows);
         window->invalidate();
     }
 

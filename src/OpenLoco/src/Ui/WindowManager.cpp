@@ -962,7 +962,7 @@ namespace OpenLoco::Ui::WindowManager
                     auto& w = _windows[i];
                     const auto* shop = find(WindowType::buildVehicle);
                     const auto* vehicle = find(WindowType::vehicle);
-                    const bool assemblyPair = shop && vehicle && shop->mobileLinkedVehicle == vehicle->number
+                    const bool assemblyPair = shop && vehicle && vehicle->currentTab == 1 && shop->mobileLinkedVehicle == vehicle->number
                         && (type == WindowType::buildVehicle || (type == WindowType::vehicle && number == vehicle->number))
                         && (&w == shop || &w == vehicle);
                     if (isMobilePage(w) && !assemblyPair && (w.type != type || w.number != number))
@@ -1664,112 +1664,27 @@ namespace OpenLoco::Ui::WindowManager
         }
 
         auto viewport = window->viewports[0];
-        bool flagsChanged = false;
-
+        if (viewport == nullptr)
+        {
+            return;
+        }
+        const auto previous = viewport->flags;
         switch (visibility)
         {
             case ViewportVisibility::undergroundView:
-            {
-                if (!viewport->hasFlags(ViewportFlags::underground_view))
-                {
-                    viewport->flags |= (ViewportFlags::underground_view);
-                    flagsChanged = true;
-                }
+                viewport->setTemporaryVisibility(ViewportFlags::underground_view);
                 break;
-            }
-
             case ViewportVisibility::heightMarksOnTrack:
-            {
-                if (!viewport->hasFlags(ViewportFlags::height_marks_on_tracks_roads))
-                {
-                    viewport->flags |= (ViewportFlags::height_marks_on_tracks_roads);
-                    flagsChanged = true;
-                }
+                viewport->setTemporaryVisibility(ViewportFlags::height_marks_on_tracks_roads);
                 break;
-            }
-
             case ViewportVisibility::overgroundView:
-            {
-                if (viewport->hasFlags(ViewportFlags::underground_view))
-                {
-                    viewport->flags &= ~(ViewportFlags::underground_view);
-                    flagsChanged = true;
-                }
+                viewport->clearTemporaryVisibility(ViewportFlags::underground_view);
                 break;
-            }
-
-            default:
-            {
-                if (viewport->hasFlags(ViewportFlags::underground_view))
-                {
-                    viewport->flags &= ~(ViewportFlags::underground_view);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::flag_7))
-                {
-                    viewport->flags &= ~(ViewportFlags::flag_7);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::flag_8))
-                {
-                    viewport->flags &= ~(ViewportFlags::flag_8);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::seeThroughTrees))
-                {
-                    viewport->flags &= ~(ViewportFlags::seeThroughTrees);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::seeThroughBuildings))
-                {
-                    viewport->flags &= ~(ViewportFlags::seeThroughBuildings);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::seeThroughBridges))
-                {
-                    viewport->flags &= ~(ViewportFlags::seeThroughBridges);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::seeThroughRoads))
-                {
-                    viewport->flags &= ~(ViewportFlags::seeThroughRoads);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::seeThroughScenery))
-                {
-                    viewport->flags &= ~(ViewportFlags::seeThroughScenery);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::seeThroughTracks))
-                {
-                    viewport->flags &= ~(ViewportFlags::seeThroughTracks);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::height_marks_on_land))
-                {
-                    viewport->flags &= ~(ViewportFlags::height_marks_on_land);
-                    flagsChanged = true;
-                }
-
-                if (viewport->hasFlags(ViewportFlags::height_marks_on_tracks_roads))
-                {
-                    viewport->flags &= ~(ViewportFlags::height_marks_on_tracks_roads);
-                    flagsChanged = true;
-                }
+            case ViewportVisibility::reset:
+                viewport->clearTemporaryVisibility(ViewportFlags::underground_view | ViewportFlags::height_marks_on_tracks_roads);
                 break;
-            }
         }
-
-        if (flagsChanged)
+        if (previous != viewport->flags)
         {
             window->invalidate();
         }

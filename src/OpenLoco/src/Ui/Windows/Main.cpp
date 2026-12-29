@@ -97,7 +97,7 @@ namespace OpenLoco::Ui::Windows::Main
             return;
         }
 
-        mainWindow->viewports[0]->flags |= ViewportFlags::one_way_direction_arrows;
+        mainWindow->viewports[0]->setTemporaryVisibility(ViewportFlags::one_way_direction_arrows);
         mainWindow->invalidate();
     }
 
@@ -110,7 +110,7 @@ namespace OpenLoco::Ui::Windows::Main
             return;
         }
 
-        mainWindow->viewports[0]->flags &= ~ViewportFlags::one_way_direction_arrows;
+        mainWindow->viewports[0]->clearTemporaryVisibility(ViewportFlags::one_way_direction_arrows);
         mainWindow->invalidate();
     }
 

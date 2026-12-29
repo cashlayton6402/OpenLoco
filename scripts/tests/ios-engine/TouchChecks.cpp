@@ -363,12 +363,15 @@ namespace
         {
             const auto beforeClone = CompanyManager::getPlayerCompany()->cash.asInt64();
             std::cout << "CHECK before clone tap accept=" << accept << " state=" << int(Input::state()) << " tab=" << WindowManager::find(WindowType::vehicle)->currentTab << '\n';
-            tap(engine, touch, WindowType::vehicle, WidgetId("buildNew"));
+            if (!Ui::isMobileUi())
+            {
+                tap(engine, touch, WindowType::vehicle, WidgetId("buildNew"));
+            }
             std::cout << "CHECK after clone tap state=" << int(Input::state()) << " dropdown=" << (WindowManager::find(WindowType::dropdown) != nullptr) << " shop=" << (WindowManager::find(WindowType::buildVehicle) != nullptr) << '\n';
             screenshot(user / "clone-menu-debug.png");
             QuoteFeed quote{ &touch, accept, user / (accept ? "clone-confirm.png" : "clone-cancel.png"), beforeClone };
             Input::setTouchInputHook(QuoteFeed::pump, &quote);
-            queueTap(touch, row(1));
+            queueTap(touch, Ui::isMobileUi() ? widgetPoint(WindowType::vehicle, WidgetId("clone_vehicle")) : row(1));
             ticks(engine);
             Input::setTouchInputHook([](void* context) { static_cast<App::GameTouch*>(context)->process(); }, &touch);
             check(CompanyManager::getPlayerCompany()->cash.asInt64() == beforeClone - (accept ? cloneCost : 0), "Clone Cancel costs nothing; confirmation spends exactly the quoted price");
@@ -2708,4 +2711,340 @@ void runGrowthChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, c
         return;
     }
     check(false, "Missing growable industry fixture");
+}
+
+void runEditingRoundChecks(OpenLoco::App::EngineSession& engine, SDL_Window* window, const fs::path& user)
+{
+    using namespace OpenLoco;
+    using namespace OpenLoco::Ui;
+    SceneManager::setPauseFlag(PauseFlags::player);
+    GameCommands::setUpdatingCompanyId(CompanyManager::getControllingId());
+    App::GameTouch touch;
+    touch.attach(window);
+    auto restorePump = [&] { Input::setTouchInputHook([](void* context) { static_cast<App::GameTouch*>(context)->process(); }, &touch); };
+    auto widget = [](Window& w, WidgetId id) -> Widget& {
+        const auto it = std::find_if(w.widgets.begin(), w.widgets.end(), [&](const auto& item) { return item.id == id; });
+        check(it != w.widgets.end(), "Find editing control");
+        return *it;
+    };
+    // Exercise actual construction cleanup in both profiles, including manual
+    // choices made after a tool has temporarily enabled its own overlays.
+    for (auto profile : { Config::UiProfile::mobile, Config::UiProfile::classic })
+    {
+        WindowManager::closeAllFloatingWindows();
+        Config::get().uiProfile = profile;
+        Gui::applyUiProfile();
+        auto* viewport = WindowManager::getMainWindow()->viewports[0];
+        viewport->flags = ViewportFlags::none;
+        viewport->temporaryVisibilityFlags = ViewportFlags::none;
+        const auto preferences = ViewportFlags::seeThroughTrees | ViewportFlags::seeThroughBuildings | ViewportFlags::seeThroughScenery | ViewportFlags::seeThroughTracks | ViewportFlags::seeThroughRoads | ViewportFlags::seeThroughBridges | ViewportFlags::height_marks_on_land | ViewportFlags::height_marks_on_tracks_roads | ViewportFlags::one_way_direction_arrows | ViewportFlags::underground_view;
+        viewport->toggleVisibility(preferences);
+        const auto tracks = companyGetAvailableRailTracks(CompanyManager::getControllingId());
+        check(!tracks.empty(), "Construction visibility fixture has tracks");
+        for (const auto type : tracks)
+        {
+            Windows::Construction::openWithFlags(type);
+            ticks(engine);
+            WindowManager::viewportSetVisibility(WindowManager::ViewportVisibility::undergroundView);
+            WindowManager::viewportSetVisibility(WindowManager::ViewportVisibility::heightMarksOnTrack);
+            Windows::Main::showDirectionArrows();
+            WindowManager::viewportSetVisibility(WindowManager::ViewportVisibility::overgroundView);
+            WindowManager::close(WindowType::construction);
+            ticks(engine);
+            check((viewport->flags & preferences) == preferences, "Construction preserves every explicit visibility choice");
+        }
+        viewport->toggleVisibility(preferences);
+        Windows::Construction::openWithFlags(tracks.front());
+        WindowManager::viewportSetVisibility(WindowManager::ViewportVisibility::undergroundView);
+        WindowManager::viewportSetVisibility(WindowManager::ViewportVisibility::heightMarksOnTrack);
+        Windows::Main::showDirectionArrows();
+        WindowManager::close(WindowType::construction);
+        check((viewport->flags & preferences) == ViewportFlags::none, "Construction still removes its temporary visual aids");
+        Windows::Construction::openWithFlags(tracks.front());
+        WindowManager::viewportSetVisibility(WindowManager::ViewportVisibility::heightMarksOnTrack);
+        viewport->toggleVisibility(ViewportFlags::height_marks_on_tracks_roads);
+        viewport->toggleVisibility(ViewportFlags::height_marks_on_tracks_roads);
+        viewport->toggleVisibility(ViewportFlags::seeThroughTrees);
+        WindowManager::close(WindowType::construction);
+        check(viewport->hasFlags(ViewportFlags::height_marks_on_tracks_roads) && viewport->hasFlags(ViewportFlags::seeThroughTrees), "Visibility changes made during construction survive closing it");
+        viewport->flags = ViewportFlags::none;
+        viewport->temporaryVisibilityFlags = ViewportFlags::none;
+    }
+    std::cout << "PASS visibility settings survive construction in Classic and Mobile, with temporary aids cleaned up\n";
+    Config::get().uiProfile = Config::UiProfile::mobile;
+    Gui::applyUiProfile();
+    CompanyManager::getPlayerCompany()->cash = currency48_t(10000000);
+    uint16_t engineModel = 0xFFFF, wagonModel = 0xFFFF;
+    for (uint16_t i = 0; i < ObjectManager::getMaxObjects(ObjectType::vehicle); ++i)
+    {
+        const auto* obj = ObjectManager::get<VehicleObject>(i);
+        if (obj && obj->type == VehicleType::train && CompanyManager::getPlayerCompany()->isVehicleIndexUnlocked(i))
+        {
+            if (obj->power && engineModel == 0xFFFF)
+            {
+                engineModel = i;
+            }
+            if (!obj->power && wagonModel == 0xFFFF)
+            {
+                wagonModel = i;
+            }
+        }
+    }
+    check(engineModel != 0xFFFF && wagonModel != 0xFFFF, "Editing fixture has unlocked engine and wagon");
+    GameCommands::VehicleCreateArgs create{};
+    create.vehicleId = EntityId::null;
+    create.vehicleType = engineModel;
+    check(GameCommands::doCommand(create, GameCommands::Flags::apply) != GameCommands::kFailure, "Create existing train fixture");
+    const auto id = GameCommands::getLegacyReturnState().lastCreatedVehicleId;
+    auto* head = EntityManager::get<Vehicles::VehicleHead>(id);
+    auto cars = [&] {
+        std::vector<EntityId> result;
+        for (const auto& car : Vehicles::Vehicle(*head).cars)
+        {
+            result.push_back(car.front->id);
+        }
+        return result;
+    };
+    Vehicles::OrderRouteWaypoint waypoint(World::TilePos2{ 40, 40 }, 0, 0, 0);
+    GameCommands::VehicleOrderInsertArgs addOrder{};
+    addOrder.head = id;
+    addOrder.orderOffset = head->sizeOfOrderTable - 1;
+    addOrder.rawOrder = waypoint.getRaw();
+    check(GameCommands::doCommand(addOrder, GameCommands::Flags::apply) != GameCommands::kFailure, "Give the edited train a route");
+    const auto orderSize = head->sizeOfOrderTable;
+    Windows::Vehicle::Details::open(head);
+    ticks(engine);
+    tap(engine, touch, WindowType::vehicle, WidgetId("buildNew"));
+    auto* shop = WindowManager::find(WindowType::buildVehicle);
+    check(shop && shop->mobileLinkedVehicle == enumValue(id) && WindowManager::find(WindowType::vehicle, enumValue(id)), "Opening Add keeps the existing train as its explicit target");
+    auto selectModel = [&](uint16_t model) {
+        auto* picker = WindowManager::find(WindowType::buildVehicle);
+        check(picker != nullptr, "Vehicle picker stays open");
+        picker->callPrepareDraw();
+        int rowIndex = -1;
+        for (int i = 0; i < picker->rowCount; ++i)
+        {
+            if (picker->rowInfo[i] == model)
+            {
+                rowIndex = i;
+            }
+        }
+        check(rowIndex >= 0, "Requested compatible model is offered");
+        auto& list = widget(*picker, WidgetId("scrollview_vehicle_selection"));
+        picker->scrollAreas[0].contentOffsetY = rowIndex * picker->rowHeight;
+        queueTap(touch, { float(picker->x + list.left + 30), float(picker->y + list.top + picker->rowHeight / 2) });
+        ticks(engine);
+        picker = WindowManager::find(WindowType::buildVehicle);
+        check(picker && picker->rowHover == model, "Choose model through touch hit testing");
+    };
+    selectModel(wagonModel);
+    for (int i = 0; i < 10; ++i)
+    {
+        tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
+        check(head->getCarCount() == static_cast<uint32_t>(i + 2) && WindowManager::find(WindowType::buildVehicle), "Repeated purchases append to the same train without closing the picker");
+    }
+    tap(engine, touch, WindowType::buildVehicle, WidgetId("tab_build_new_trains"));
+    selectModel(engineModel);
+    tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
+    check(head->getCarCount() == 12, "A second engine appends to the existing train");
+    auto selectUnit = [&](int index) {
+        auto* details = WindowManager::find(WindowType::vehicle, enumValue(id));
+        check(details != nullptr, "Edited train remains visible beside purchase picker");
+        details->callPrepareDraw();
+        auto& list = widget(*details, WidgetId("carList"));
+        check(!list.hidden, "Individual components remain selectable while shopping");
+        details->scrollAreas[0].contentOffsetY = index * details->rowHeight;
+        queueTap(touch, { float(details->x + list.left + 30), float(details->y + list.top + details->rowHeight / 2) });
+        ticks(engine);
+        details = WindowManager::find(WindowType::vehicle, enumValue(id));
+        check(details->selectedVehicleComponent == cars()[index], "Touch selects the exact engine or wagon row");
+    };
+    selectUnit(3);
+    auto* details = WindowManager::find(WindowType::vehicle, enumValue(id));
+    shop = WindowManager::find(WindowType::buildVehicle);
+    check(shop->y + shop->height < details->y, "Purchase and train editing panels do not overlap");
+    screenshot(user / "train-assembly.png");
+    // A replacement may share a model with several other cars: retain the exact
+    // unit selection rather than selecting the first matching model afterwards.
+    for (const int index : { 3, 0 })
+    {
+        selectUnit(index);
+        const auto before = cars();
+        const auto old = before[index];
+        const auto model = index == 0 ? engineModel : wagonModel;
+        tap(engine, touch, WindowType::vehicle, WidgetId("replace_vehicle"));
+        selectModel(model);
+        const auto quote = Vehicles::quoteReplacement({ id, old, model });
+        check(quote.has_value(), "Quote selected component replacement");
+        for (bool accept : { false, true })
+        {
+            const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
+            QuoteFeed feed{ &touch, accept, user / (accept ? "unit-replace-confirm.png" : "unit-replace-cancel.png"), cash };
+            Input::setTouchInputHook(QuoteFeed::pump, &feed);
+            queueTap(touch, widgetPoint(WindowType::buildVehicle, WidgetId("buy_vehicle")));
+            ticks(engine);
+            restorePump();
+            check(feed.stage >= 2, "Replacement confirmation accepts touch");
+            check(CompanyManager::getPlayerCompany()->cash.asInt64() == cash - (accept ? quote->net : 0), "Replacement charges only the quoted net cost on acceptance");
+            const auto after = cars();
+            check(after.size() == before.size() && head->sizeOfOrderTable == orderSize, "Replacement retains consist size and route");
+            for (size_t i = 0; i < before.size(); ++i)
+            {
+                if (!accept || i != size_t(index))
+                {
+                    check(before[i] == after[i], "Replacement preserves every unselected component");
+                }
+            }
+            if (accept)
+            {
+                check(after[index] != old, "Replacement occupies the selected unit's position");
+                check(WindowManager::find(WindowType::vehicle, enumValue(id))->selectedVehicleComponent == after[index], "Replacement selects the newly installed unit even when models repeat");
+            }
+        }
+    }
+    tap(engine, touch, WindowType::vehicle, WidgetId("buildNew"));
+    selectModel(wagonModel);
+    tap(engine, touch, WindowType::buildVehicle, WidgetId("buy_vehicle"));
+    check(head->getCarCount() == 13, "Switch from Replace back to Add without replacing another unit");
+    tap(engine, touch, WindowType::vehicle, WidgetId("tabRoute"));
+    check(!WindowManager::find(WindowType::buildVehicle), "Route editing closes the purchase panel cleanly");
+    tap(engine, touch, WindowType::vehicle, WidgetId("tabDetails"));
+    tap(engine, touch, WindowType::vehicle, WidgetId("buildNew"));
+    selectUnit(3);
+    const auto moved = cars()[3];
+    tap(engine, touch, WindowType::vehicle, WidgetId("move_unit_up"));
+    check(cars()[2] == moved, "Move selected wagon toward front");
+    tap(engine, touch, WindowType::vehicle, WidgetId("move_unit_down"));
+    check(cars()[3] == moved, "Move selected wagon toward rear");
+    for (const bool whole : { false, true })
+    {
+        if (whole)
+        {
+            WindowManager::find(WindowType::vehicle, enumValue(id))->selectedVehicleComponent = EntityId::null;
+        }
+        const auto before = cars();
+        GameCommands::VehicleSellArgs sale{};
+        sale.car = whole ? id : moved;
+        const auto credit = -static_cast<currency32_t>(GameCommands::doCommand(sale, GameCommands::Flags::noErrorWindow));
+        for (bool accept : { false, true })
+        {
+            const auto cash = CompanyManager::getPlayerCompany()->cash.asInt64();
+            QuoteFeed feed{ &touch, accept, user / (whole ? "sell-train.png" : "sell-car.png"), cash };
+            Input::setTouchInputHook(QuoteFeed::pump, &feed);
+            queueTap(touch, widgetPoint(WindowType::vehicle, WidgetId("remove")));
+            ticks(engine);
+            restorePump();
+            check(feed.stage >= 2, "Selling either one car or the whole train requires confirmation");
+            check(CompanyManager::getPlayerCompany()->cash.asInt64() == cash + (accept ? credit : 0), "Sale credits the exact quote only after confirmation");
+            if (!accept)
+            {
+                check(cars() == before, "Cancelling a sale preserves all components");
+            }
+            else if (!whole)
+            {
+                check(cars().size() == before.size() - 1 && head->sizeOfOrderTable == orderSize, "Selling one unit preserves remaining train and route");
+            }
+            else
+            {
+                check(!EntityManager::get<Vehicles::VehicleHead>(id), "Confirmed whole sale deletes the train");
+            }
+        }
+    }
+    std::cout << "PASS existing train: add ten cars and another engine, select/replace engine and middle wagon, reorder, cancel/confirm component and whole sales\n";
+    WindowManager::closeAllFloatingWindows();
+
+    struct DeleteFeed
+    {
+        App::GameTouch* touch;
+        fs::path file, evidence;
+        bool accept;
+        int stage = 0, frames = 0, confirmationFrames = 0;
+        bool answered = false;
+        static void pump(void* context)
+        {
+            auto& self = *static_cast<DeleteFeed*>(context);
+            check(++self.frames < 240, "Saved game deletion dialog responds");
+            if (WindowManager::find(WindowType::confirmationPrompt))
+            {
+                if (!self.answered && self.confirmationFrames++ == 1)
+                {
+                    check(fs::exists(self.file), "Save remains on disk until confirmation");
+                    screenshot(self.evidence / "save-delete-confirm.png");
+                    queueTap(*self.touch, widgetPoint(WindowType::confirmationPrompt, WidgetId(self.accept ? "okButton" : "cancelButton")));
+                    self.answered = true;
+                }
+            }
+            else if (auto* browser = WindowManager::find(WindowType::fileBrowserPrompt))
+            {
+                if (self.stage == 0)
+                {
+                    const auto& list = *std::find_if(browser->widgets.begin(), browser->widgets.end(), [](const auto& w) { return w.id == WidgetId("scrollview"); });
+                    queueTap(*self.touch, { float(browser->x + list.left + 30), float(browser->y + list.top + browser->rowHeight / 2) });
+                    self.stage = 1;
+                }
+                else if (self.stage == 1 && browser->var_85A >= 0)
+                {
+                    screenshot(self.evidence / "save-selected.png");
+                    queueTap(*self.touch, widgetPoint(WindowType::fileBrowserPrompt, WidgetId("delete_button")));
+                    self.stage = 2;
+                }
+                else if (self.stage == 2 && self.answered)
+                {
+                    check(fs::exists(self.file) != self.accept, "Save deletion honours the confirmation decision");
+                    if (self.accept)
+                    {
+                        check(browser->var_85A == -1, "Deleted save is deselected from the refreshed list");
+                    }
+                    queueTap(*self.touch, widgetPoint(WindowType::fileBrowserPrompt, WidgetId("close_button")));
+                    self.stage = 3;
+                }
+            }
+            self.touch->process();
+        }
+    };
+    const auto directory = user / "delete-test";
+    fs::create_directories(directory);
+    const auto file = directory / "Touch save.sv5";
+    check(S5::exportGameStateToFile(file, S5::SaveFlags::noWindowClose), "Create isolated save deletion fixture");
+    for (bool accept : { false, true })
+    {
+        DeleteFeed feed{ &touch, file, user, accept };
+        Input::setTouchInputHook(DeleteFeed::pump, &feed);
+        const auto result = Windows::PromptBrowse::open(Windows::PromptBrowse::browse_type::load, file.u8string(), S5::filterSV5, StringIds::title_prompt_load_game);
+        restorePump();
+        check(!result && feed.stage == 3, "Deletion returns to the browser without loading or leaving a stuck modal");
+    }
+    check(S5::exportGameStateToFile(file, S5::SaveFlags::noWindowClose), "Recreate isolated save for loading");
+    struct LoadFeed
+    {
+        App::GameTouch* touch;
+        int stage = 0, frames = 0;
+        static void pump(void* context)
+        {
+            auto& self = *static_cast<LoadFeed*>(context);
+            check(++self.frames < 120, "Touch Load completes");
+            if (auto* browser = WindowManager::find(WindowType::fileBrowserPrompt))
+            {
+                if (self.stage == 0)
+                {
+                    const auto& list = *std::find_if(browser->widgets.begin(), browser->widgets.end(), [](const auto& w) { return w.id == WidgetId("scrollview"); });
+                    queueTap(*self.touch, { float(browser->x + list.left + 30), float(browser->y + list.top + browser->rowHeight / 2) });
+                    self.stage = 1;
+                }
+                else if (self.stage == 1 && browser->var_85A >= 0)
+                {
+                    queueTap(*self.touch, widgetPoint(WindowType::fileBrowserPrompt, WidgetId("ok_button")));
+                    self.stage = 2;
+                }
+            }
+            self.touch->process();
+        }
+    } load{ &touch };
+    Input::setTouchInputHook(LoadFeed::pump, &load);
+    const auto loaded = Windows::PromptBrowse::open(Windows::PromptBrowse::browse_type::load, file.u8string(), S5::filterSV5, StringIds::title_prompt_load_game);
+    restorePump();
+    check(loaded && fs::u8path(*loaded) == file && load.stage == 2, "Explicit Load opens the selected file after adding touch deletion");
+    std::cout << "PASS save selection, visible Delete, confirmation cancel/accept, exact lowercase path deletion and refreshed browser\n";
+    touch.detach();
+    WindowManager::closeAllFloatingWindows();
 }

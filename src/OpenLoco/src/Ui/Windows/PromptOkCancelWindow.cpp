@@ -71,7 +71,7 @@ namespace OpenLoco::Ui::Windows::PromptOkCancel
         }
 
         window->setWidgets(_widgets);
-        window->mobilePage = descriptionId == StringIds::touch_replace_price ? 1 : 0;
+        window->mobilePage = descriptionId == StringIds::touch_replace_price || descriptionId == StringIds::touch_sell_vehicle_price || descriptionId == StringIds::touch_sell_component_price || descriptionId == StringIds::delete_file_prompt ? 1 : 0;
         window->widgets[widx::caption].text = captionId;
         window->widgets[widx::okButton].text = okButtonStringId;
 

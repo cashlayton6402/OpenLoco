@@ -2282,6 +2282,16 @@ namespace OpenLoco::StringIds
     constexpr StringId enhancedIndustryGrowthTip = 2562;
     constexpr StringId industryGrowthFactor = 2563;
     constexpr StringId industryGrowthFactorValue = 2564;
+    constexpr StringId touch_delete_file_failed = 2565;
+    constexpr StringId touch_sell_vehicle_title = 2566;
+    constexpr StringId touch_sell_vehicle_price = 2567;
+    constexpr StringId touch_sell_component_price = 2568;
+    constexpr StringId touch_add_vehicle = 2569;
+    constexpr StringId touch_sell_selected = 2570;
+    constexpr StringId touch_move_unit_up = 2572;
+    constexpr StringId touch_move_unit_down = 2573;
+    constexpr StringId touch_clone_vehicle = 2574;
+    constexpr StringId touch_load_file = 2575;
     constexpr StringId touch_close = 2544;
     constexpr StringId touch_filters = 2545;
     constexpr StringId touch_toggle_asset = 2546;

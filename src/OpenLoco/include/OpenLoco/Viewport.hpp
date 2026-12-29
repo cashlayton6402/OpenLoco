@@ -94,6 +94,27 @@ namespace OpenLoco::Ui
         ViewportFlags flags; // 0x12
         // Ratio between the native sprite zoom level and the continuous touch view.
         float smoothScale = 1.0f;
+        // Only flags enabled by a tool belong to its cleanup. Explicit player
+        // choices survive construction, including choices made while it is open.
+        ViewportFlags temporaryVisibilityFlags = ViewportFlags::none;
+
+        void setTemporaryVisibility(ViewportFlags mask)
+        {
+            temporaryVisibilityFlags |= mask & ~flags;
+            flags |= mask;
+        }
+
+        void clearTemporaryVisibility(ViewportFlags mask)
+        {
+            flags &= ~(mask & temporaryVisibilityFlags);
+            temporaryVisibilityFlags &= ~mask;
+        }
+
+        void toggleVisibility(ViewportFlags mask)
+        {
+            temporaryVisibilityFlags &= ~mask;
+            flags ^= mask;
+        }
 
         constexpr bool contains(const viewport_pos& vpos)
         {

@@ -85,6 +85,7 @@ namespace OpenLoco::Ui::ViewportManager
         vp->viewHeight = zoom.applyTo(size.height);
         vp->zoom = zoom;
         vp->flags = ViewportFlags::none;
+        vp->temporaryVisibilityFlags = ViewportFlags::none;
 
         if (Config::get().gridlinesOnLandscape)
         {
